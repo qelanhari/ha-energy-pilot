@@ -32,8 +32,8 @@ def inputs(**kw) -> Inputs:
 
 
 @pytest.mark.parametrize("watts, expected", [
-    (-3000, 120), (-1500, 120), (0, 180), (700, 235), (1500, 270), (3000, 300),
-    (6000, 0), (20000, 0)])
+    (-3000, 120), (-1500, 120), (0, 180), (700, 235), (1200, 270), (2000, 300),
+    (3000, 0), (20000, 0)])
 def test_the_scale_green_cyan_blue_violet_magenta_red(watts, expected):
     assert hue(watts) == expected
 
@@ -53,7 +53,7 @@ def test_blue_only_from_seven_hundred_watts():
 
 
 def test_more_watts_always_further_round_the_circle():
-    hues = [hue(w) or 360 for w in range(0, 6001, 100)]
+    hues = [hue(w) or 360 for w in range(0, 3001, 100)]
     assert hues == sorted(hues) and len(set(hues)) == len(hues)
 
 

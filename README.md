@@ -283,7 +283,7 @@ lamp of the room is on, the lamp lights up on its own:
 - **colour**: the net draw (grid meter, smoothed over ~8 s), sweeping the hue
   circle one way at full saturation: green as soon as it exports (lime for a little, pure green from 1.5 kW),
   then cyan (0 W) → blue
-  (700 W) → violet (1.5 kW) → magenta (3 kW) → red (6 kW and above);
+  (700 W) → violet (1.2 kW) → magenta (2 kW) → red (3 kW and above);
 - **brightness**: the panels, from 16 % at the minimum to 100 % at 5 kW.
 
 It follows every meter reading, at most one update every 2 s, each faded over

@@ -4,7 +4,7 @@ A lamp lights up on its own while the panels make at least ``min_pv_w`` and
 nothing else in its room is on. Its colour sweeps the hue circle one way,
 fully saturated — green as soon as the house exports (lime for a little,
 deep green from 1.5 kW), then from 0 W cyan,
-blue at 700 W, violet, magenta and red from 6 kW — so no colour ever means
+blue at 700 W, violet at 1.2 kW, magenta at 2 kW, red from 3 kW — so no colour ever means
 two things. Its
 brightness follows the panels. Pure: the Home Assistant side reads and sends.
 
@@ -30,9 +30,9 @@ EXPORT_FULL_W = 1500.0
 STOPS: tuple[tuple[float, float], ...] = (
     (0.0, 180.0),  # cyan
     (700.0, 235.0),  # blue: the house's ordinary draw
-    (1500.0, 270.0),  # violet
-    (3000.0, 300.0),  # magenta
-    (6000.0, 360.0),  # red, and beyond
+    (1200.0, 270.0),  # violet
+    (2000.0, 300.0),  # magenta
+    (3000.0, 360.0),  # red, and beyond
 )
 PV_FULL_W = 5000.0  # full brightness from here
 MIN_BRIGHTNESS = 40  # of 255, at min_pv_w
