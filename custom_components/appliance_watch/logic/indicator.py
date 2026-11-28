@@ -9,8 +9,10 @@ two things. Its
 brightness follows the panels. Pure: the Home Assistant side reads and sends.
 
 The lamp is ours only once we lit it. Turned off by hand, it stays off until
-the conditions lapse (the sun goes, or the room is lit) and come back. When
-the room is lit, the lamp is left to the room — its scene sets it.
+the conditions lapse (the sun goes, or the room is lit) and come back; turned
+off with the rest of the room (a lamp going off within ``TOGETHER_S``), it
+comes straight back. When the room is lit, the lamp is left to the room — its
+scene sets it, and if the scene leaves it out, it takes a lit neighbour's light.
 """
 
 from __future__ import annotations
@@ -41,6 +43,9 @@ MIN_INTERVAL_S = 2.0  # between two colour updates; the Hue bridge copes easily
 HUE_STEP = 2.0  # degrees the hue must move to be worth a command
 BRIGHTNESS_STEP = 4
 DEFAULT_MIN_PV_W = 200.0
+TOGETHER_S = 3.0  # the lamp and another of the room going off this close: the room was switched off
+SCENE_SETTLE_S = 3.0  # wait this long after the room lights up before looking at the lamp
+UNTOUCHED_HUE = 5.0  # degrees from what we sent: the scene did not set the lamp
 
 
 def hue(net_w: float) -> float:
@@ -70,6 +75,7 @@ class Inputs:
     others_on: bool  # any other light of the room
     enabled: bool
     min_pv_w: float = DEFAULT_MIN_PV_W
+    room_off_together: bool = False  # the lamp went off with another light of the room
 
 
 @dataclass(frozen=True)
@@ -133,8 +139,10 @@ def decide(i: Inputs, m: Memory) -> Command | None:
         m.seen_on = True
     elif m.owned and m.seen_on:
         m.owned = m.seen_on = False
-        m.suppressed = True
+        m.suppressed = not i.room_off_together
         m.forget_sent()
+    elif m.suppressed and i.room_off_together and not i.lamp_on:
+        m.suppressed = False  # its neighbour's off came in second
     m.sunny = _is_sunny(i, m)
     if not i.enabled:
         return _release(i, m, "voyant désactivé")
@@ -153,3 +161,30 @@ def decide(i: Inputs, m: Memory) -> Command | None:
         m.owned, m.seen_on = True, bool(i.lamp_on)
     m.sent_hue, m.sent_brightness, m.sent_at = colour, level, i.now
     return Command("on", m.reason, colour, level)
+
+
+def room_look(lamp: dict | None, sent_hue: float | None,
+              neighbours: list[dict]) -> dict | None:
+    """Once the room is lit: the light to give the lamp if its scene left it out.
+
+    ``lamp`` and ``neighbours`` are light attributes; ``neighbours`` the lit
+    lights of the room, in order of preference. None when the lamp is off,
+    was set by the scene (a white, or a hue away from ours), or nobody is lit.
+    """
+    if not lamp or sent_hue is None or lamp.get("color_mode") == "color_temp":
+        return None
+    hs = lamp.get("hs_color")
+    if not hs:
+        return None
+    moved = abs(hs[0] - sent_hue) % 360
+    if min(moved, 360 - moved) > UNTOUCHED_HUE:
+        return None
+    for other in neighbours:
+        level = other.get("brightness")
+        if not level:
+            continue
+        if other.get("color_mode") == "color_temp" and other.get("color_temp_kelvin"):
+            return {"color_temp_kelvin": other["color_temp_kelvin"], "brightness": level}
+        if other.get("hs_color"):
+            return {"hs_color": list(other["hs_color"]), "brightness": level}
+    return None

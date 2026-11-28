@@ -17,6 +17,7 @@ from logic.indicator import (
     brightness,
     decide,
     hue,
+    room_look,
 )
 
 T0 = datetime(2026, 11, 28, 12, 0, tzinfo=UTC)
@@ -166,3 +167,49 @@ def test_a_lamp_slow_to_report_on_is_not_taken_as_turned_off():
 
 def test_a_lamp_we_never_lit_is_never_turned_off():
     assert decide(inputs(lamp_on=True, pv_w=0.0), Memory()) is None
+
+
+# ------------------------------------------------------------ the room switched off
+
+
+def test_off_with_the_rest_of_the_room_comes_straight_back():
+    command = decide(inputs(lamp_on=False, room_off_together=True,
+                            now=T0 + timedelta(seconds=5)), lit())
+    assert command is not None and command.action == "on"
+
+
+def test_the_neighbour_off_reported_second_lifts_the_hold():
+    memory = lit()
+    decide(inputs(lamp_on=False, now=T0 + timedelta(seconds=5)), memory)
+    command = decide(inputs(lamp_on=False, room_off_together=True,
+                            now=T0 + timedelta(seconds=5.1)), memory)
+    assert command is not None and command.action == "on"
+
+
+# ------------------------------------------------------------ the scene left it out
+
+WARM = {"color_mode": "color_temp", "color_temp_kelvin": 2732, "brightness": 255,
+        "hs_color": (28.3, 64.7)}
+
+
+def test_left_in_our_colour_it_takes_the_neighbours_white():
+    lamp = {"color_mode": "xy", "hs_color": (293.4, 85.5), "brightness": 53}
+    assert room_look(lamp, 293.3, [WARM]) == {"color_temp_kelvin": 2732, "brightness": 255}
+
+
+def test_set_by_the_scene_it_is_left_alone():
+    assert room_look(dict(WARM), 293.3, [WARM]) is None
+    lamp = {"color_mode": "xy", "hs_color": (30.0, 90.0), "brightness": 200}
+    assert room_look(lamp, 293.3, [WARM]) is None
+
+
+def test_a_coloured_neighbour_lends_its_colour():
+    lamp = {"color_mode": "xy", "hs_color": (0.0, 100.0), "brightness": 53}
+    other = {"color_mode": "xy", "hs_color": (200.0, 80.0), "brightness": 120}
+    assert room_look(lamp, 359.0, [other]) == {"hs_color": [200.0, 80.0], "brightness": 120}
+
+
+def test_nothing_to_copy_nothing_sent():
+    lamp = {"color_mode": "xy", "hs_color": (0.0, 100.0), "brightness": 53}
+    assert room_look(lamp, 0.0, []) is None
+    assert room_look(lamp, None, [WARM]) is None

@@ -288,8 +288,10 @@ lamp of the room is on, the lamp lights up on its own:
 
 It follows every meter reading, at most one update every 2 s, each faded over
 2 s. When the sun goes (50 W below the minimum) it turns the lamp off; when the
-room is lit it hands the lamp over without touching it; turned off by hand it
-stays off until either condition has lapsed and come back. The « Voyant »
+room is lit it hands the lamp over to the room's scene (and, if the scene left
+it in its colour, gives it a lit neighbour's light); turned off by hand it
+stays off until either condition has lapsed and come back, but turned off with
+another light of the room (within 3 s) it comes straight back. The « Voyant »
 switch of the router turns it off for good.
 
 ### Not waiting for a sun that will not come
