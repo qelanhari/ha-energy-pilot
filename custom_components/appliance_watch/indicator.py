@@ -47,10 +47,10 @@ from .logic.router_state import smooth
 
 _LOGGER = logging.getLogger(__name__)
 
-NET_TAU_S = 8.0
+NET_TAU_S = 2.5
 PV_TAU_S = 30.0
 UNAVAILABLE = ("unknown", "unavailable", "")
-FADE_S = 2  # each update fades over the minimum interval between two
+FADE_S = 1  # short fade: the colour lands well before the next update
 
 
 class Indicator:
