@@ -339,7 +339,10 @@ async def test_without_a_curve_the_totals_still_decide(hass, noon):
 
 
 async def test_a_sunless_winter_day_is_topped_up_at_the_end_of_the_night(hass, freezer):
-    """No sun all day: two hours at off-peak rates, ending at 06:00."""
+    """No sun all day: two hours at off-peak rates, ending at 06:00.
+
+    Since 0.15.0 the top-up opens with the day's 30 min stir, at v3.
+    """
     await hass.config.async_set_time_zone("Europe/Paris")
     freezer.move_to("2026-12-10 02:50:00+00:00")   # 03:50 in Paris
     sunny_noon(hass, export_w=-300)
@@ -354,7 +357,7 @@ async def test_a_sunless_winter_day_is_topped_up_at_the_end_of_the_night(hass, f
     assert not [c for c in set_value if c.data["entity_id"] == SPEED]
 
     await run(hass, freezer, minutes=10)                # past 04:00
-    assert [c.data["value"] for c in set_value if c.data["entity_id"] == SPEED] == [1.0]
+    assert [c.data["value"] for c in set_value if c.data["entity_id"] == SPEED] == [3.0]
 
 
 async def test_a_manual_boost_lights_the_boost_only(hass, noon):
