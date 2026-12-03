@@ -1,0 +1,117 @@
+"""The battery's plan for the night: charge from the grid off-peak, or not.
+
+Pure — no `homeassistant` import.
+
+One rule, by the prices: a kWh bought tonight off-peak and given back
+tomorrow on peak is worth ``round_trip × HP(tomorrow) − HC(tonight)``.
+With 0.86 round trip, the eve of a Rouge day gives +0.47 €/kWh, a Blanc
++0.03, a Bleu nothing. Only what clears ``min_gain_eur_kwh`` is charged —
+Rouge, as the prices stand — and only as much as tomorrow's peak hours will
+need beyond the sun: house profile and clim, hour by hour, 06:00-22:00.
+
+The night belongs to today's colour: the Tempo day runs 06:00 to 06:00.
+
+0.17 only advises; nothing here touches the battery.
+"""
+
+from __future__ import annotations
+
+import math
+from dataclasses import dataclass
+from datetime import date, datetime, time, timedelta, tzinfo
+
+from .battery import BatterySpec, Efficiency
+from .cost import TEMPO_PRICE
+from .solar_curve import Sky
+from .tempo import normalise
+
+AUTO = "auto"
+GRID_CHARGE = "grid_charge"
+MODES: tuple[str, ...] = (AUTO, GRID_CHARGE)
+PEAK_START, PEAK_END = time(6), time(22)
+SOC_STEP: float = 5.0           # the GX's min-SoC and schedule step
+
+
+@dataclass(frozen=True)
+class PlanInputs:
+    now: datetime                     # local time
+    soc_pct: float | None
+    healthy: bool
+    today: str | None                 # Tempo colour of the day under way
+    tomorrow: str | None
+    clim_day_w: float | None          # the clim's expected mean draw tomorrow
+    sky: Sky
+
+
+@dataclass(frozen=True)
+class PlanThresholds:
+    min_gain_eur_kwh: float = 0.10
+
+
+@dataclass(frozen=True)
+class BatteryOrder:
+    mode: str
+    reason: str
+    soc_pct: float | None = None      # target, multiple of SOC_STEP
+    gain_eur: float | None = None     # expected, on what is charged
+
+
+def gain_per_kwh(today: str | None, tomorrow: str | None, eff: Efficiency) -> float | None:
+    """€ per kWh bought tonight off-peak and spent tomorrow on peak."""
+    tonight, peak = normalise(today), normalise(tomorrow)
+    if tonight is None or peak is None:
+        return None
+    return eff.round_trip * TEMPO_PRICE[(peak, "HP")] - TEMPO_PRICE[(tonight, "HC")]
+
+
+def peak_need_kwh(sky: Sky, day: date, clim_w: float) -> float:
+    """AC energy the peak hours of ``day`` ask for beyond the sun."""
+    start = datetime.combine(day, PEAK_START, tzinfo=_tz(sky))
+    total, hour = 0.0, start
+    while hour.time() < PEAK_END and hour.date() == day:
+        total += max(0.0, sky.house_w[hour.hour] + clim_w - sky.pv_w(hour))
+        hour += timedelta(hours=1)
+    return total / 1000
+
+
+def _tz(sky: Sky) -> tzinfo | None:
+    """The curve's time zone: tomorrow's hours are built in it."""
+    return next(iter(sky.curve)).tzinfo if sky.curve else None
+
+
+def target_soc(need_kwh: float, spec: BatterySpec, eff: Efficiency) -> float:
+    """The SoC that covers ``need_kwh`` above the floor, up to the ceiling."""
+    ceiling = math.floor(spec.ceiling_pct / SOC_STEP) * SOC_STEP
+    pct = spec.floor_pct + need_kwh / (spec.capacity_kwh * eff.discharge) * 100
+    return min(math.ceil(pct / SOC_STEP) * SOC_STEP, ceiling)
+
+
+def plan(i: PlanInputs, spec: BatterySpec, eff: Efficiency,
+         thr: PlanThresholds = PlanThresholds()) -> BatteryOrder:
+    """Tonight's order. Any unknown that matters gives auto, with its reason."""
+    soc = i.soc_pct
+    if not i.healthy or soc is None:
+        return BatteryOrder(AUTO, "batterie indisponible ou en alarme")
+    gain = gain_per_kwh(i.today, i.tomorrow, eff)
+    if gain is None:
+        return BatteryOrder(AUTO, "couleur Tempo de demain inconnue")
+    if gain < thr.min_gain_eur_kwh:
+        return BatteryOrder(AUTO, f"charge réseau non rentable ({gain:+.2f} €/kWh)")
+    return _grid_charge(i, soc, spec, eff, gain)
+
+
+def _grid_charge(i: PlanInputs, soc: float, spec: BatterySpec, eff: Efficiency,
+                 gain: float) -> BatteryOrder:
+    tomorrow = (i.now - timedelta(hours=6)).date() + timedelta(days=1)
+    if i.clim_day_w is None:
+        target = target_soc(spec.capacity_kwh, spec, eff)
+        why = "clim non apprise : plafond"
+    else:
+        need = peak_need_kwh(i.sky, tomorrow, i.clim_day_w)
+        target = target_soc(need, spec, eff)
+        why = f"{need:.1f} kWh en heures pleines au-delà du soleil"
+    if target <= soc:
+        return BatteryOrder(AUTO, f"déjà assez chargée pour demain ({why})", target)
+    kwh = (target - soc) / 100 * spec.capacity_kwh / eff.charge
+    return BatteryOrder(GRID_CHARGE, f"veille de {normalise(i.tomorrow)} : {why}",
+                        target, round(kwh * gain, 2))
