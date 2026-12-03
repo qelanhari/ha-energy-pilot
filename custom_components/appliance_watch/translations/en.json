@@ -92,6 +92,31 @@
           "pool_winter_daily_minutes": "From 06:00 to 06:00. What the sun did not cover runs at speed 1 at the end of the off-peak window, finishing at 06:00. 0: no top-up.",
           "pool_winter_stir_minutes": "Part of the daily filtration. Speed 1 alone does not stir enough: algae settle. At speed 3 (2 if the sun pays for no more) whenever the sun allows, otherwise at speed 3 at the start of the off-peak top-up. 0: no stir."
         }
+      },
+      "batterie": {
+        "title": "Battery and clim",
+        "description": "The battery (Victron) and the clim are read and learned, never driven: the pilot says what is usable, what the night will need, and whether charging from the grid the eve of a Rouge day pays. Without the state of charge the battery is left out; without the clim's meter, the clim.",
+        "data": {
+          "battery_soc_entity": "Battery: state of charge",
+          "battery_power_entity": "Battery: DC power (positive when charging)",
+          "battery_dc_charged_entity": "Battery: charged energy (DC, GX)",
+          "battery_dc_discharged_entity": "Battery: discharged energy (DC, GX)",
+          "battery_ac_charged_entity": "MultiPlus: energy from AC in to inverter",
+          "battery_ac_discharged_entity": "MultiPlus: energy from inverter to AC in",
+          "battery_connected_entity": "MultiPlus: connected",
+          "battery_alarm_entities": "Alarms (MultiPlus, BMS)",
+          "battery_capacity_kwh": "Battery: capacity",
+          "battery_floor_pct": "Battery: state of charge floor",
+          "battery_ceiling_pct": "Battery: state of charge ceiling",
+          "clim_power_entity": "Clim: power",
+          "clim_mode_entity": "Clim: house mode (heat / cool / off)"
+        },
+        "data_description": {
+          "battery_ac_charged_entity": "With the DC counters, learns the charge and discharge efficiencies. Without them, 94 % and 92 % are assumed.",
+          "battery_alarm_entities": "Any alarm other than « no_alarm », or unreadable, makes the battery unavailable to any plan.",
+          "battery_floor_pct": "Below it, energy is not counted as usable.",
+          "clim_power_entity": "In winter the night belongs to heating: its draw is learned by outdoor temperature."
+        }
       }
     }
   },
@@ -105,6 +130,9 @@
       },
       "smartthinq_probleme": {
         "name": "SmartThinQ connection"
+      },
+      "batterie_saine": {
+        "name": "Battery available"
       }
     },
     "button": {
@@ -221,6 +249,28 @@
       },
       "depart_prevu": {
         "name": "Expected start"
+      },
+      "energie_utilisable": {
+        "name": "Usable energy"
+      },
+      "place_disponible": {
+        "name": "Headroom"
+      },
+      "besoin_nuit": {
+        "name": "Night need"
+      },
+      "plan_batterie": {
+        "name": "Night plan",
+        "state": {
+          "auto": "Autonomous",
+          "grid_charge": "Off-peak grid charge"
+        }
+      },
+      "rendement_batterie": {
+        "name": "Round-trip efficiency"
+      },
+      "clim_nuit": {
+        "name": "Expected clim at night"
       }
     },
     "switch": {

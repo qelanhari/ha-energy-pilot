@@ -326,6 +326,9 @@ async def test_a_load_metered_later_is_subtracted_once_added_in_options(hass):
     # Then the solar router's step, left empty: nothing driven.
     assert result["step_id"] == "routeur"
     result = await hass.config_entries.options.async_configure(result["flow_id"], {})
+    # And the battery's, left empty too: nothing read.
+    assert result["step_id"] == "batterie"
+    result = await hass.config_entries.options.async_configure(result["flow_id"], {})
     assert result["type"] == "create_entry"
     await hass.async_block_till_done()
 

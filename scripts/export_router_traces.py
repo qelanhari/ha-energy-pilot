@@ -46,6 +46,20 @@ SOURCES: dict[str, str] = {
     "signal_on": "switch.shellyproem50_a0dd6ca07f48_switch_0",
     "boost_on": "number.dhwp_actuator_boost_mode_duration",
     "pump_speed": "number.antea_vs_test_vs",
+    # The battery, the clim and the car: what the battery plan is judged on.
+    "house_w": "sensor.load",                      # grid + PV: battery charge shows in it
+    "clim_w": "sensor.shellyproem50_a0dd6ca07f48_em0_power",
+    "clim_mode": "climate.zone_control",
+    "battery_soc_pct": "sensor.garage_gx_device_dc_battery_charge",
+    "battery_dc_w": "sensor.garage_gx_device_dc_battery_power",     # + = charging
+    "battery_state": "sensor.garage_gx_device_dc_battery_state",
+    "ess_state": "sensor.garage_gx_device_ess_batterylife_state",
+    "multiplus_in_w": "sensor.garage_multiplus_ii_48_5000_70_50_id_275_input_power_l1",
+    "multiplus_out_w": "sensor.garage_multiplus_ii_48_5000_70_50_id_275_output_power_l1",
+    "bms_temp_c": "sensor.garage_yp07_16s200jc_id_512_temperature",
+    "car_kw": "sensor.tesla_wall_connector_total_power",            # kW, unavailable idle
+    "car_status": "sensor.tesla_wall_connector_status",
+    "car_soc_pct": "sensor.tesla_model_y_usable_battery_level",
     # What the integrations decided at the time — the reference to diff against.
     "actual_water_action": "sensor.smart_dhwp_action",
     "actual_pump_speed": "sensor.smart_pompe_piscine_target_speed",
@@ -54,6 +68,8 @@ NUMERIC = {
     "grid_w", "pv_w", "heater_w", "tank_top_c", "tank_middle_c", "garage_c",
     "outdoor_c", "water_temp_c", "forecast_today_kwh", "forecast_tomorrow_kwh",
     "boost_on", "pump_speed", "actual_pump_speed",
+    "house_w", "clim_w", "battery_soc_pct", "battery_dc_w", "multiplus_in_w",
+    "multiplus_out_w", "bms_temp_c", "car_kw", "car_soc_pct",
 }
 
 

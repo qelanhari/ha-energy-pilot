@@ -24,6 +24,7 @@ from homeassistant.helpers.storage import Store
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator
 from homeassistant.util import dt as dt_util
 
+from .battery_manager import BatteryManager
 from .const import (
     CONF_DISHWASHER_NOMINAL,
     CONF_DRYER_NOMINAL,
@@ -164,6 +165,7 @@ class ApplianceCoordinator(DataUpdateCoordinator[dict[str, WatcherState]]):
         self.solar = WasherSolarStart(hass, entry, self._state)
         self.forecast = SolarForecastSource(hass, entry)
         self.router = SolarRouter(hass, entry, self._state, self.forecast)
+        self.battery = BatteryManager(hass, entry, self._state, self.router)
         self.states: dict[str, WatcherState] = {
             watcher: WatcherState(appliance=watcher)
             for watcher in (DISHWASHER, WASHER, DRYER)
@@ -182,6 +184,7 @@ class ApplianceCoordinator(DataUpdateCoordinator[dict[str, WatcherState]]):
         """Load what was learned, then start listening."""
         await self._load_state()
         await self.router.async_load()
+        await self.battery.async_load()
         self._washer_entities = self._find_washer_entities()
         self.solar.remote = self._washer_entities.remote
         self.solar.operation = self._washer_entities.operation
@@ -343,6 +346,8 @@ class ApplianceCoordinator(DataUpdateCoordinator[dict[str, WatcherState]]):
         await self.router.process(now, self._running_appliances(now),
                                   unidentified_w=self._unidentified_w(),
                                   metered_house=bool(entry_value(self.entry, CONF_TOTAL)))
+        # After the router: it reads the sky the battery's night is weighed on.
+        await self.battery.process(now)
 
     def _unidentified_w(self) -> float | None:
         """The residual less the dishwasher's own step: the house's base draw."""

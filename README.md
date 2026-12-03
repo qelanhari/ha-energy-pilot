@@ -336,6 +336,39 @@ day-ahead (0.86 hour by hour) against 0.74 for Forecast.Solar. The panels are
 set at azimuth 245°, tilt 45°: their physical 225° plus the morning shade of
 the main roof, as fitted on 30 days of production.
 
+### Battery and clim — read, learned, advised
+
+A *Batterie* device appears once the battery's state of charge, or the
+clim's meter, is set in Options (third step). For now it **drives nothing**:
+the battery is not commissioned, and no lever is trusted before traces.
+
+| Entity | Use |
+|---|---|
+| `sensor.batterie_energie_utilisable` | AC kWh above the floor (20 % by default), after the inverter's losses |
+| `sensor.batterie_place_disponible` | AC kWh it takes to reach the ceiling (95 %) |
+| `sensor.batterie_besoin_nuit` | kWh the house will ask for, from when the forecast stops covering it until it covers it again: learned house profile + clim |
+| `sensor.batterie_plan_batterie` | `auto` or `grid_charge`, with `raison`, `soc_cible_pct`, `gain_estime_eur` |
+| `sensor.batterie_rendement_batterie` | round trip, learned from the GX's DC counters against the MultiPlus's AC ones (94 % × 92 % until then) |
+| `sensor.batterie_clim_nuit` | the clim's expected mean draw tonight; attributes list every learned bin |
+| `binary_sensor.batterie_batterie_saine` | connected, and every alarm read as `no_alarm` |
+
+**Charging from the grid pays only the eve of a Rouge day.** A kWh bought
+tonight off-peak and given back tomorrow on peak is worth
+`round trip × HP(tomorrow) − HC(tonight)`: +0.47 €/kWh before a Rouge day,
++0.03 before a Blanc, nothing before a Bleu. The bar is 0.10 €/kWh. The
+target is what tomorrow's peak hours (06:00-22:00) will ask beyond the sun,
+hour by hour — the ceiling while the clim is not learned yet. An unknown
+colour, an unread SoC or any alarm gives `auto`.
+
+**The clim is learned on its own meter**, by 2 °C of outdoor temperature,
+heating and cooling apart, night and day apart: in winter the night belongs to
+heating (966 W of a 1.1 kW house on 2 Dec 2026), and a plan that ignores it
+promises energy the bedrooms will need.
+
+Each change of plan fires `appliance_watch_batterie` (`type`, `soc_cible`,
+`gain_estime_eur`, `raison`) — enough for a phone notification until the
+pilot drives the GX's scheduled charge itself.
+
 ### Dishwasher stages
 
 Its heating *is* the detection signal, so the stage can be stated rather than

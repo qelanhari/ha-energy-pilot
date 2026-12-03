@@ -92,6 +92,31 @@
           "pool_winter_daily_minutes": "De 06:00 à 06:00. Ce que le soleil n'a pas couvert tourne en v1 en fin d'heures creuses, pour finir à 06:00. 0 : pas de complément.",
           "pool_winter_stir_minutes": "Compris dans la filtration. v1 seule ne brasse pas assez : des algues se déposent. En v3 (v2 si le soleil ne paie pas plus) dès que le soleil le permet, sinon en v3 au début du complément de fin de nuit. 0 : pas de brassage."
         }
+      },
+      "batterie": {
+        "title": "Batterie et clim",
+        "description": "La batterie (Victron) et la clim sont lues et apprises, jamais pilotées : le pilote dit ce qui est utilisable, ce que la nuit demandera, et s'il vaut la peine de charger sur le réseau la veille d'un jour Rouge. Sans l'état de charge, la batterie est ignorée ; sans le compteur de la clim, la clim.",
+        "data": {
+          "battery_soc_entity": "Batterie : état de charge",
+          "battery_power_entity": "Batterie : puissance DC (positive en charge)",
+          "battery_dc_charged_entity": "Batterie : énergie chargée (DC, GX)",
+          "battery_dc_discharged_entity": "Batterie : énergie déchargée (DC, GX)",
+          "battery_ac_charged_entity": "MultiPlus : énergie AC entrée vers l'onduleur",
+          "battery_ac_discharged_entity": "MultiPlus : énergie de l'onduleur vers AC entrée",
+          "battery_connected_entity": "MultiPlus : connecté",
+          "battery_alarm_entities": "Alarmes (MultiPlus, BMS)",
+          "battery_capacity_kwh": "Batterie : capacité",
+          "battery_floor_pct": "Batterie : plancher d'état de charge",
+          "battery_ceiling_pct": "Batterie : plafond d'état de charge",
+          "clim_power_entity": "Clim : puissance",
+          "clim_mode_entity": "Clim : mode de la maison (chauffage / froid / arrêt)"
+        },
+        "data_description": {
+          "battery_ac_charged_entity": "Avec les compteurs DC, apprend les rendements de charge et de décharge. Sans eux, 94 % et 92 % sont supposés.",
+          "battery_alarm_entities": "Une alarme autre que « no_alarm », ou illisible, rend la batterie indisponible pour tout plan.",
+          "battery_floor_pct": "En dessous, l'énergie n'est pas comptée comme utilisable.",
+          "clim_power_entity": "L'hiver, la nuit appartient au chauffage : sa consommation est apprise par température extérieure."
+        }
       }
     }
   },
@@ -105,6 +130,9 @@
       },
       "smartthinq_probleme": {
         "name": "Connexion SmartThinQ"
+      },
+      "batterie_saine": {
+        "name": "Batterie disponible"
       }
     },
     "button": {
@@ -221,6 +249,28 @@
       },
       "depart_prevu": {
         "name": "Départ prévu"
+      },
+      "energie_utilisable": {
+        "name": "Énergie utilisable"
+      },
+      "place_disponible": {
+        "name": "Place disponible"
+      },
+      "besoin_nuit": {
+        "name": "Besoin de la nuit"
+      },
+      "plan_batterie": {
+        "name": "Plan de la nuit",
+        "state": {
+          "auto": "Autonome",
+          "grid_charge": "Charge réseau en heures creuses"
+        }
+      },
+      "rendement_batterie": {
+        "name": "Rendement aller-retour"
+      },
+      "clim_nuit": {
+        "name": "Clim attendue la nuit"
       }
     },
     "switch": {

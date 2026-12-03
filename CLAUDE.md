@@ -99,3 +99,17 @@ share one state. It never acts while `memory.piloting` is false.
 The upstream repos `ha-water-heater` and `ha-pool` may still move: port their
 fixes into `logic/loads/` by three-way merge against the commit last ported
 (`ha-water-heater` 83d50a8, `ha-pool` unchanged since the port).
+
+## Battery and clim
+
+`logic/battery.py` (usable energy, health, learned efficiencies),
+`logic/climate_model.py`, `logic/night_need.py`, `logic/energy_plan.py`;
+`battery_manager.py` is the Home Assistant side, run after the router (it
+reads the router's `sky`). It **drives nothing yet**: the plan is published as
+a sensor and an `appliance_watch_batterie` event. An unknown Tempo colour, an
+unread SoC or any alarm not read as `no_alarm` gives `auto`, never a charge.
+Persisted in `{DOMAIN}.{entry_id}.batterie`: efficiencies with their counter
+anchors, and the clim model — not the hour being watched.
+
+`sensor.load` is grid + PV: once the battery charges, it shows in it. The
+residual must subtract the battery's AC power before the battery goes online.

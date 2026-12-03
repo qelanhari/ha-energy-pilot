@@ -22,6 +22,19 @@ from homeassistant.core import callback
 from homeassistant.helpers import selector
 
 from .const import (
+    CONF_BATT_AC_IN,
+    CONF_BATT_AC_OUT,
+    CONF_BATT_ALARMS,
+    CONF_BATT_CAPACITY,
+    CONF_BATT_CEILING,
+    CONF_BATT_CONNECTED,
+    CONF_BATT_DC_IN,
+    CONF_BATT_DC_OUT,
+    CONF_BATT_FLOOR,
+    CONF_BATT_POWER,
+    CONF_BATT_SOC,
+    CONF_CLIM_MODE,
+    CONF_CLIM_POWER,
     CONF_BOOST,
     CONF_CONTACTOR,
     CONF_DISHWASHER_NOMINAL,
@@ -69,6 +82,7 @@ from .const import (
     entry_value,
 )
 from .forecast_source import FORECAST_DOMAINS
+from .logic.battery import BatterySpec
 from .logic.detector import DryerConfig, PlateauConfig
 from .logic.loads.pool import Thresholds as PoolThresholds
 from .logic.solar_start import SolarStartConfig
@@ -91,6 +105,19 @@ ENERGY = selector.EntitySelector(selector.EntitySelectorConfig(
 # Its remaining-time and total-time siblings are found on the same device.
 WASHER_STATUS = selector.EntitySelector(selector.EntitySelectorConfig(
     domain="sensor", integration="lg_thinq", device_class="enum"))
+
+
+# The battery step's entities, each optional: empty leaves its part out.
+BATTERY_ENTITIES: tuple[tuple[str, selector.EntitySelector], ...] = (
+    (CONF_BATT_SOC, selector.EntitySelector(selector.EntitySelectorConfig(
+        domain="sensor", device_class="battery"))),
+    (CONF_BATT_POWER, selector.EntitySelector(POWER_SENSOR)),
+    (CONF_BATT_DC_IN, ENERGY), (CONF_BATT_DC_OUT, ENERGY),
+    (CONF_BATT_AC_IN, ENERGY), (CONF_BATT_AC_OUT, ENERGY),
+    (CONF_BATT_CONNECTED, BINARY),
+    (CONF_CLIM_POWER, selector.EntitySelector(POWER_SENSOR)),
+    (CONF_CLIM_MODE, selector.EntitySelector(selector.EntitySelectorConfig(domain="climate"))),
+)
 
 
 def _install_schema() -> vol.Schema:
@@ -192,7 +219,8 @@ class ApplianceWatchOptionsFlow(OptionsFlow):
                                  ) -> ConfigFlowResult:
         """The solar router: left empty, the water heater and pump are untouched."""
         if user_input is not None:
-            return self.async_create_entry(data={**self._appliances, **user_input})
+            self._appliances = {**self._appliances, **user_input}
+            return await self.async_step_batterie()
 
         entry = self.config_entry
         entities = (
@@ -228,3 +256,24 @@ class ApplianceWatchOptionsFlow(OptionsFlow):
             entry, CONF_WINTER_STIR_MINUTES, PoolThresholds().winter_stir_minutes))] = _number(
                 0, 120, 5, "min")
         return self.async_show_form(step_id="routeur", data_schema=vol.Schema(schema))
+
+    async def async_step_batterie(self, user_input: dict[str, Any] | None = None
+                                  ) -> ConfigFlowResult:
+        """The home battery and the clim: read and learned, never driven."""
+        if user_input is not None:
+            return self.async_create_entry(data={**self._appliances, **user_input})
+
+        entry = self.config_entry
+        spec = BatterySpec()
+        schema: dict[Any, Any] = {}
+        for key, chooser in BATTERY_ENTITIES:
+            schema.update(_optional_entity(entry, key, chooser))
+        schema[vol.Optional(CONF_BATT_ALARMS, default=entry_value(
+            entry, CONF_BATT_ALARMS, []))] = OPTIONAL
+        schema[vol.Required(CONF_BATT_CAPACITY, default=entry_value(
+            entry, CONF_BATT_CAPACITY, spec.capacity_kwh))] = _number(1, 100, 0.01, "kWh")
+        schema[vol.Required(CONF_BATT_FLOOR, default=entry_value(
+            entry, CONF_BATT_FLOOR, spec.floor_pct))] = _number(0, 50, 5, "%")
+        schema[vol.Required(CONF_BATT_CEILING, default=entry_value(
+            entry, CONF_BATT_CEILING, spec.ceiling_pct))] = _number(50, 100, 5, "%")
+        return self.async_show_form(step_id="batterie", data_schema=vol.Schema(schema))

@@ -79,6 +79,27 @@ CONF_SOLAR_FORECAST_ENTRY: Final = "solar_forecast_entry"
 # Measured draw of the Atlantic heat pump, not its 800 W nameplate.
 DEFAULT_HEATER_NOMINAL_W: Final = 650.0
 
+# Home battery (Victron MultiPlus-II, GX) and the clim. Read only for now:
+# the pilot learns what is usable and what the night needs, and advises.
+# Without the SoC the battery is left out; without the clim's meter, the clim.
+BATTERY: Final = "batterie"
+CONF_BATT_SOC: Final = "battery_soc_entity"
+# DC power at the battery, positive when charging (the GX's convention).
+CONF_BATT_POWER: Final = "battery_power_entity"
+CONF_BATT_DC_IN: Final = "battery_dc_charged_entity"
+CONF_BATT_DC_OUT: Final = "battery_dc_discharged_entity"
+# The MultiPlus's own counters: AC in to the inverter, inverter out to AC in.
+CONF_BATT_AC_IN: Final = "battery_ac_charged_entity"
+CONF_BATT_AC_OUT: Final = "battery_ac_discharged_entity"
+CONF_BATT_CONNECTED: Final = "battery_connected_entity"
+CONF_BATT_ALARMS: Final = "battery_alarm_entities"
+CONF_BATT_CAPACITY: Final = "battery_capacity_kwh"
+CONF_BATT_FLOOR: Final = "battery_floor_pct"
+CONF_BATT_CEILING: Final = "battery_ceiling_pct"
+CONF_CLIM_POWER: Final = "clim_power_entity"
+# The climate entity whose state says heat / cool / off for the whole house.
+CONF_CLIM_MODE: Final = "clim_mode_entity"
+
 # Detection knobs surfaced in the Options flow. Their defaults live in the
 # logic dataclasses; see README.md for the traces they were measured from.
 CONF_STEP_MIN: Final = "step_min_w"

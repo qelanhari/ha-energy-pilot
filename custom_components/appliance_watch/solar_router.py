@@ -14,7 +14,6 @@ mid-cycle inherits the two-hour hold and the v3 session as they are.
 from __future__ import annotations
 
 import logging
-from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime, time, timedelta
 from typing import Any
@@ -58,7 +57,6 @@ from .forecast_source import SolarForecastSource
 from .logic.loads import pool as pool_load
 from .logic.loads import water_heater as water_load
 from .logic.pattern import expected_kwh_for_day
-from .logic.residual import to_watts
 from .logic.router import Allocation, RunningAppliance, has_priority, route
 from .logic.router import pool_yield_w as pump_yield_w
 from .logic.router_state import (
@@ -73,6 +71,7 @@ from .logic.router_state import (
 from .logic.solar_curve import Sky
 from .logic.tempo import BLEU, normalise
 from .logic.thermo import energy_budget_until_morning_kwh
+from .readings import Reader, Readings
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -87,8 +86,6 @@ TANK_CAPACITY_L = 270
 BOOST_DAYS = 1.0
 SAVE_DELAY_S = 30
 
-# Reads one entity's state, or None when it has nothing to say.
-Reader = Callable[[str | None], Any]
 
 
 @dataclass(frozen=True)
@@ -108,6 +105,7 @@ class SolarRouter:
         self.hass = hass
         self.entry = entry
         self._state = state
+        self._read = Readings(entry, state)
         self.forecast = forecast
         self.sky: Sky | None = None
         self._store: Store[dict[str, Any]] = Store(
@@ -191,33 +189,26 @@ class SolarRouter:
     # ------------------------------------------------------------- reading
 
     def _float(self, key: str) -> float | None:
-        state = self._state(self._entity(key))
-        try:
-            return float(state.state) if state is not None else None
-        except ValueError:
-            return None
+        return self._read.number(key)
 
     def _watts(self, key: str) -> float | None:
-        state = self._state(self._entity(key))
-        try:
-            return (to_watts(float(state.state), state.attributes.get("unit_of_measurement"))
-                    if state is not None else None)
-        except ValueError:
-            return None
+        return self._read.watts(key)
 
     def _text(self, key: str) -> str | None:
-        state = self._state(self._entity(key))
-        return state.state if state is not None else None
+        return self._read.text(key)
 
     def _is_on(self, key: str) -> bool | None:
-        state = self._state(self._entity(key))
-        return None if state is None else state.state == "on"
+        return self._read.is_on(key)
 
-    def _tempo_today(self) -> str | None:
+    def tempo_today(self) -> str | None:
         """Bleu without Tempo configured; None when configured but unread."""
         if not self._entity(CONF_TEMPO_COLOR):
             return BLEU
         return normalise(self._text(CONF_TEMPO_COLOR))
+
+    def tempo_tomorrow(self) -> str | None:
+        """Tomorrow's colour; None when not configured, not read or not known yet."""
+        return normalise(self._text(CONF_TEMPO_NEXT))
 
     # ------------------------------------------------------------- the tick
 
@@ -314,7 +305,7 @@ class SolarRouter:
         top = self._float(CONF_TANK_TOP)
         garage = self._float(CONF_GARAGE_TEMP)
         heater_w = self._watts(CONF_HEATER_POWER) or 0.0
-        tempo = self._tempo_today()
+        tempo = self.tempo_today()
         is_hc = self._is_on(CONF_TEMPO_HC) is True
         memory.meter(self._float(CONF_HEATER_ENERGY), grid_raw, heater_w, tempo, is_hc)
         usage = expected_kwh_for_day(memory.pattern, local.weekday(),
@@ -343,7 +334,7 @@ class SolarRouter:
             garage_c=garage if garage is not None else 18.0,
             outdoor_c=outdoor, grid_smooth_w=smoothed,
             pv_power_w=self._watts(CONF_SOLAR) or 0.0, heater_power_w=heater_w,
-            tempo_color=tempo, tempo_next_color=normalise(self._text(CONF_TEMPO_NEXT)),
+            tempo_color=tempo, tempo_next_color=self.tempo_tomorrow(),
             is_hc=is_hc,
             forecast_today_kwh=(today_kwh if today_kwh is not None
                                 else self._float(CONF_FORECAST_TODAY)),
@@ -368,7 +359,7 @@ class SolarRouter:
             air_temp_c=self._float(CONF_POOL_AIR_TEMP), mode=memory.mode,
             v3_started_at=memory.v3_started_at,
             v3_last_ended_at=memory.v3_last_ended_at,
-            tempo_color=self._tempo_today(),
+            tempo_color=self.tempo_today(),
             is_hc=self._is_on(CONF_TEMPO_HC) is True, season=memory.season,
             filtered_today_min=filtered_min,
             stirred_today_min=memory.stirred_min,
