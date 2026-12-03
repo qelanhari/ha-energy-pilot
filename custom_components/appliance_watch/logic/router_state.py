@@ -103,7 +103,7 @@ class WaterMemory:
         self.day = today
 
     def meter(self, meter_wh: float | None, grid_w: float, heater_w: float,
-              tempo: str, is_hc: bool) -> None:
+              tempo: str | None, is_hc: bool) -> None:
         """Book what the heater drew since the last reading, by source."""
         if (meter_wh is not None and self.last_meter_wh is not None
                 and heater_w > 0):

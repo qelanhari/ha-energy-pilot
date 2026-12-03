@@ -71,6 +71,7 @@ from .logic.router_state import (
     pattern_from_dict,
 )
 from .logic.solar_curve import Sky
+from .logic.tempo import BLEU, normalise
 from .logic.thermo import energy_budget_until_morning_kwh
 
 _LOGGER = logging.getLogger(__name__)
@@ -212,6 +213,12 @@ class SolarRouter:
         state = self._state(self._entity(key))
         return None if state is None else state.state == "on"
 
+    def _tempo_today(self) -> str | None:
+        """Bleu without Tempo configured; None when configured but unread."""
+        if not self._entity(CONF_TEMPO_COLOR):
+            return BLEU
+        return normalise(self._text(CONF_TEMPO_COLOR))
+
     # ------------------------------------------------------------- the tick
 
     async def process(self, now: datetime, running: list[RunningAppliance], *,
@@ -307,7 +314,7 @@ class SolarRouter:
         top = self._float(CONF_TANK_TOP)
         garage = self._float(CONF_GARAGE_TEMP)
         heater_w = self._watts(CONF_HEATER_POWER) or 0.0
-        tempo = self._text(CONF_TEMPO_COLOR) or "Bleu"
+        tempo = self._tempo_today()
         is_hc = self._is_on(CONF_TEMPO_HC) is True
         memory.meter(self._float(CONF_HEATER_ENERGY), grid_raw, heater_w, tempo, is_hc)
         usage = expected_kwh_for_day(memory.pattern, local.weekday(),
@@ -336,7 +343,7 @@ class SolarRouter:
             garage_c=garage if garage is not None else 18.0,
             outdoor_c=outdoor, grid_smooth_w=smoothed,
             pv_power_w=self._watts(CONF_SOLAR) or 0.0, heater_power_w=heater_w,
-            tempo_color=tempo, tempo_next_color=self._text(CONF_TEMPO_NEXT),
+            tempo_color=tempo, tempo_next_color=normalise(self._text(CONF_TEMPO_NEXT)),
             is_hc=is_hc,
             forecast_today_kwh=(today_kwh if today_kwh is not None
                                 else self._float(CONF_FORECAST_TODAY)),
@@ -361,7 +368,7 @@ class SolarRouter:
             air_temp_c=self._float(CONF_POOL_AIR_TEMP), mode=memory.mode,
             v3_started_at=memory.v3_started_at,
             v3_last_ended_at=memory.v3_last_ended_at,
-            tempo_color=self._text(CONF_TEMPO_COLOR),
+            tempo_color=self._tempo_today(),
             is_hc=self._is_on(CONF_TEMPO_HC) is True, season=memory.season,
             filtered_today_min=filtered_min,
             stirred_today_min=memory.stirred_min,

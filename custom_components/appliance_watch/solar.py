@@ -42,6 +42,7 @@ from .logic.residual import to_watts
 from .logic.solar_curve import DEFAULT_HOUSE_W, Curve
 from .logic.solar_start import Decision, Forecast, SolarStartConfig, SolarStarter
 from .logic.sun_outlook import ForecastNow, Outlook
+from .logic.tempo import maybe_rouge
 from .smartthinq import SmartThinqStarter
 
 _LOGGER = logging.getLogger(__name__)
@@ -126,10 +127,17 @@ class WasherSolarStart:
         )
 
     def _expensive_now(self) -> bool:
-        """A Rouge peak hour: a cycle on the grid waits for the off-peak."""
-        colour = self._state(entry_value(self.entry, CONF_TEMPO_COLOR))
-        is_red = colour is not None and colour.state.strip().lower() == "rouge"
-        return is_red and self._is_on(CONF_TEMPO_HC) is not True
+        """A Rouge peak hour: a cycle on the grid waits for the off-peak.
+
+        A configured colour that cannot be read may be Rouge, and is taken
+        for one; without Tempo configured there is no Rouge to fear.
+        """
+        entity = entry_value(self.entry, CONF_TEMPO_COLOR)
+        if not entity:
+            return False
+        colour = self._state(entity)
+        red = maybe_rouge(colour.state if colour is not None else None)
+        return red and self._is_on(CONF_TEMPO_HC) is not True
 
     @property
     def outlook(self) -> Outlook | None:

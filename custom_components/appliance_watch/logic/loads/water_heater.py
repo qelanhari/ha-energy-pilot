@@ -36,6 +36,7 @@ try:                                              # pragma: no cover — import 
     # As part of the HA custom component package.
     from ..cost import CycleAccumulator
     from ..forecast import solar_can_cover, will_likely_cover_heating_need
+    from ..tempo import is_rouge, maybe_rouge
     from ..thermo import energy_to_heat_kwh
 except ImportError:                                # pragma: no cover
     # Direct import in the test suite (sys.path points at this dir).
@@ -44,6 +45,7 @@ except ImportError:                                # pragma: no cover
         solar_can_cover,
         will_likely_cover_heating_need,
     )
+    from tempo import is_rouge, maybe_rouge  # type: ignore[no-redef]
     from thermo import energy_to_heat_kwh  # type: ignore[no-redef]
 
 MODE_AUTO = "auto"
@@ -72,7 +74,7 @@ class Inputs:
     grid_smooth_w: float                      # negative = exporting
     pv_power_w: float                         # PV production right now
     heater_power_w: float                     # actual draw (0 if off)
-    tempo_color: str                          # "Bleu" / "Blanc" / "Rouge"
+    tempo_color: str | None                   # "Bleu" / "Blanc" / "Rouge", None if unread
     tempo_next_color: str | None              # tomorrow
     is_hc: bool                               # in HC window right now
     forecast_today_kwh: float | None          # Forecast.Solar today total
@@ -280,16 +282,6 @@ def _in_signal_hold(i: Inputs, thr: Thresholds) -> bool:
     return i.grid_smooth_w < thr.surplus_continue_margin_w
 
 
-def _is_rouge(colour: str | None) -> bool:
-    """ROUTEUR: one convention for the whole module.
-
-    The RTE sensor returns "Rouge" capitalised, but the two comparisons were
-    written differently — one exact, one lowercased — and an integration
-    upgrade that changed the case would have silently unlocked peak hours.
-    """
-    return (colour or "").strip().lower() == "rouge"
-
-
 def _rouge_hp_locked(i: Inputs, thr: Thresholds) -> bool:
     """ROUTEUR: on a Tempo Rouge peak hour, never *start* a cycle.
 
@@ -303,8 +295,11 @@ def _rouge_hp_locked(i: Inputs, thr: Thresholds) -> bool:
     before this, and stopping it is impossible anyway. An explicit manual
     boost is not affected either — that is the user spending their own money
     knowingly.
+
+    ROUTEUR: an unread colour locks too — it may be Rouge, and the sensor
+    once defaulting to Bleu is how peak hours were unlocked.
     """
-    return i.tempo_color == "Rouge" and not i.is_hc and not _in_signal_hold(i, thr)
+    return maybe_rouge(i.tempo_color) and not i.is_hc and not _in_signal_hold(i, thr)
 
 
 def _tank_essentially_full(i: Inputs, thr: Thresholds) -> bool:
@@ -380,7 +375,7 @@ def _rouge_eve_fill(i: Inputs, thr: Thresholds, mid: float,
     Peak hours are locked tomorrow (`_rouge_hp_locked`), so whatever the
     tank lacks at 06:00 stays missing until 22:00, sun or not.
     """
-    if not _is_rouge(i.tempo_next_color) or mid >= thr.rouge_eve_floor_c:
+    if not is_rouge(i.tempo_next_color) or mid >= thr.rouge_eve_floor_c:
         return None
     return Decision(
         True, True,

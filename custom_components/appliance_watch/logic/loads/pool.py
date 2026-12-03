@@ -20,6 +20,8 @@ from __future__ import annotations
 from dataclasses import dataclass, replace
 from datetime import datetime, time, timedelta
 
+from ..tempo import BLEU, is_rouge, maybe_rouge
+
 # Speed → expected mains draw, in Watts. Calibrated by the user for a
 # Hayward VSTD on an Antea VS box.
 PUMP_W: dict[int, int] = {0: 0, 1: 160, 2: 500, 3: 1100}
@@ -43,9 +45,8 @@ MODES: tuple[str, ...] = (
 )
 MANUAL_TO_SPEED: dict[str, int] = {MODE_OFF: 0, MODE_V1: 1, MODE_V2: 2, MODE_V3: 3}
 
-# Tempo (RTE) color values. The integration matches `Rouge` exactly to force
-# the pump off for the whole Red day; other values are pass-through.
-TEMPO_RED = "Rouge"
+# Tempo (RTE) colours are read through `logic.tempo` — the case and RTE's
+# "inconnu" are handled there, once for the whole integration.
 
 
 @dataclass(frozen=True)
@@ -65,7 +66,9 @@ class Inputs:
     v3_started_at: datetime | None      # when current/last v3 session started
     v3_last_ended_at: datetime | None   # when previous v3 session ended
     force_skim_requested: bool = False  # one-shot flag from the button entity
-    tempo_color: str | None = None      # "Rouge" / "Blanc" / "Bleu" / None if unread
+    # ROUTEUR: Bleu when no Tempo is configured; None means configured but
+    # unread — then a peak hour is taken for a Rouge one.
+    tempo_color: str | None = BLEU      # "Rouge" / "Blanc" / "Bleu" / None if unread
     # ROUTEUR: off-peak window, so a Rouge *peak* hour can be told from a
     # Rouge night. Daylight is not a substitute: the tariff window is
     # 06:00-22:00 whatever the sun does.
@@ -206,9 +209,10 @@ def _rouge_peak(i: Inputs) -> bool:
     """ROUTEUR: a Rouge day, outside the off-peak window.
 
     No controlled load may draw from the grid then — the baseline speed stops
-    being free and has to be paid for by the sun like any other step.
+    being free and has to be paid for by the sun like any other step. An
+    unread colour may be Rouge: it is treated as one.
     """
-    return i.tempo_color == TEMPO_RED and not i.is_hc
+    return maybe_rouge(i.tempo_color) and not i.is_hc
 
 
 def _v3_session_age_s(i: Inputs) -> float | None:
@@ -293,7 +297,7 @@ def _decide_impl(i: Inputs, thr: Thresholds, season: str) -> Decision:
                 enter_v3=False,
                 leave_v3=was_v3,
             )
-        if i.tempo_color == TEMPO_RED:
+        if is_rouge(i.tempo_color):
             return Decision(
                 target_speed=0,
                 reason="winter: Tempo Red day → off",

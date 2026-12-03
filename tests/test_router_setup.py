@@ -162,6 +162,18 @@ async def test_switched_on_it_drives_both_loads(hass, noon):
                for call in set_value)
 
 
+async def test_an_unread_tempo_colour_is_not_taken_for_bleu(hass, noon):
+    """RTE says "inconnu": the peak may be Rouge, the heater does not start."""
+    sunny_noon(hass)
+    hass.states.async_set(TEMPO, "inconnu")
+    turn_on, _, _ = await mocked(hass)
+    entry = await setup_entry(hass, ROUTER)
+    await drive(hass, entry)
+    await run(hass, noon)
+
+    assert not [call for call in turn_on if call.data["entity_id"] == CONTACTOR]
+
+
 async def test_an_unpowered_pump_is_left_alone(hass, noon):
     sunny_noon(hass, relay="off")
     _, _, set_value = await mocked(hass)

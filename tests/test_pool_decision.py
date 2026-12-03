@@ -22,11 +22,11 @@ from logic.loads.pool import (  # noqa: E402
     MODE_V2,
     MODE_V3,
     MODE_WINTER,
-    TEMPO_RED,
     Decision,
     Inputs,
     decide,
 )
+from logic.tempo import ROUGE as TEMPO_RED  # noqa: E402
 
 
 # ---------------------------------------------------------------------------
@@ -647,6 +647,12 @@ class TestRougePeak:
             pool_thr,
         )
         assert d.target_speed == 1
+
+    @pytest.mark.parametrize("colour", [None, "inconnu", "rouge"])
+    def test_an_unread_colour_is_taken_for_rouge(self, pool_inputs, pool_thr, colour):
+        d = decide(replace(pool_inputs, tempo_color=colour, is_hc=False,
+                           grid_w=200.0), pool_thr)
+        assert d.target_speed == 0
 
     def test_a_blue_day_is_untouched(self, pool_inputs, pool_thr):
         d = decide(replace(pool_inputs, tempo_color="Bleu", grid_w=200.0), pool_thr)

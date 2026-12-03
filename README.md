@@ -236,7 +236,9 @@ the same grid meter and claimed the same surplus. One smoothed grid
   Tempo Rouge peak never starts a cycle; at the night checkpoints, below 42 °C
   it heats whatever the sky, between 42 and 48 °C only if tomorrow's sun is
   not guaranteed. On the eve of a Rouge day, it fills the tank with boost
-  below 53 °C. Never heats on peak-hour grid.
+  below 53 °C. Never heats on peak-hour grid. A Tempo colour that cannot be
+  read (RTE's `inconnu`, `unavailable`) counts as Rouge for every rule that
+  could spend a peak hour, the washer's included — never as Bleu.
 - **Pool pump**: the `pool_pump` brain; the season follows the water
   temperature, the warmth gate reads the water only, and the pump's relay
   (Shelly 1PM) off means the speed is left alone. Winter still filters two

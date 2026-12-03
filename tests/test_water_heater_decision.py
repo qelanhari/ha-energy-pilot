@@ -488,6 +488,16 @@ class TestRougeHp:
         )
         assert d.signal_switch_on is False
 
+    @pytest.mark.parametrize("colour", [None, "inconnu", "ROUGE"])
+    def test_an_unread_or_oddly_cased_colour_locks_peak(self, base_inputs, thr, colour):
+        """A colour that may be Rouge is one: "Bleu" by default unlocked it."""
+        d = decide(
+            replace(base_inputs, tempo_color=colour, is_hc=False,
+                    grid_smooth_w=-2000.0, cycle=CycleAccumulator()),
+            thr,
+        )
+        assert d.signal_switch_on is False
+
     def test_rouge_hp_never_engages_however_good_the_buffer(self, base_inputs, thr):
         """ROUTEUR: this used to be allowed and is now refused outright.
 

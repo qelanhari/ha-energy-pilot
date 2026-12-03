@@ -19,11 +19,12 @@ TEMPO_PRICE: dict[tuple[str, str], float] = {
 TEMPO_COLORS: tuple[str, ...] = ("Bleu", "Blanc", "Rouge")
 
 
-def price_per_kwh(color: str, is_hc: bool) -> float:
+def price_per_kwh(color: str | None, is_hc: bool) -> float:
     """€/kWh for the given Tempo color and HC/HP window.
 
     Unknown colors default to Bleu (cheapest) so a missing sensor doesn't
-    cause us to over-cost a cycle.
+    cause us to over-cost a cycle. Accounting only: no decision may take an
+    unread colour for Bleu (see `logic.tempo`).
     """
     if color not in TEMPO_COLORS:
         color = "Bleu"
@@ -63,7 +64,7 @@ def accumulate(
     c: CycleAccumulator,
     delta_kwh: float,
     solar_share: float,
-    color: str,
+    color: str | None,
     is_hc: bool,
 ) -> CycleAccumulator:
     """Add `delta_kwh` of consumption split by `solar_share` (0..1).
