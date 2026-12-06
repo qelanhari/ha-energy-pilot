@@ -50,6 +50,10 @@ SETPOINT_STEP_W: float = 10.0
 
 # The slot lives in the off-peak night and ends just before the peak.
 SLOT_END = time(5, 55)
+# A charge to 100 % must reach it this long before the slot ends: the BMS
+# balances the cells while the charger holds the top. Unmeasured; 12 mV of
+# spread on 6 Dec 2026 needs far less, a drifted pack more.
+BALANCE_HOLD = timedelta(hours=1)
 
 
 @dataclass(frozen=True)
@@ -90,9 +94,15 @@ def slot_end(now: datetime) -> datetime:
 
 def latest_start(now: datetime, soc_pct: float, target_pct: float, spec: BatterySpec,
                  eff: Efficiency, rate: ChargeRate = ChargeRate()) -> datetime:
-    """When the charge must begin to end at 05:55; never before off-peak."""
+    """When the charge must begin to end at 05:55; never before off-peak.
+
+    A target of 100 % ends ``BALANCE_HOLD`` earlier, so the balancing
+    happens inside the slot rather than on peak-hour power.
+    """
     end = slot_end(now)
-    off_peak = (end - timedelta(days=1)).replace(hour=PEAK_END.hour, minute=0)
+    if target_pct >= 100:
+        end -= BALANCE_HOLD
+    off_peak = (slot_end(now) - timedelta(days=1)).replace(hour=PEAK_END.hour, minute=0)
     return max(end - charge_time(soc_pct, target_pct, spec, eff, rate), off_peak)
 
 
@@ -262,6 +272,7 @@ class BatteryView:
 __all__ = [
     "BatteryView",
     "ChargeRate",
+    "BALANCE_HOLD",
     "SLOT_END",
     "charge_time",
     "latest_start",

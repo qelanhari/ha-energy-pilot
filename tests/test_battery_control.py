@@ -277,3 +277,9 @@ def test_the_battery_comes_first_only_on_known_rouge_peak_hours():
     assert battery_first(at(23), "Rouge", None) is False
     assert battery_first(at(13), "Bleu", None) is False
     assert battery_first(at(13), None, None) is False
+
+
+def test_full_charge_keeps_an_hour_to_balance() -> None:
+    from logic.battery_control import BALANCE_HOLD
+    assert latest_start(at(1), 60, 100, SPEC, EFF) == \
+        at(5, 55) - BALANCE_HOLD - charge_time(60, 100, SPEC, EFF)

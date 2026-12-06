@@ -453,7 +453,9 @@ unloads or Home Assistant stops; after a crash, what stays is at most 100 W.
 at **05:55** and starting **as late as that allows**: the energy missing, at
 3 kW below 95 % and 1 kW above (the BMS tapers; conservative, not learned
 yet — set the option to the GX's charge limit if it is lower), × 1.15,
-+ 15 min, never before 22:00. The SoC still moves until then, so the pilot
++ 15 min, never before 22:00. A target of 100 % aims an hour earlier
+(04:55): the BMS balances while the charger holds the top, and that hold must
+fit in off-peak (duration not measured yet). The SoC still moves until then, so the pilot
 arms the slot when that moment comes rather than writing a start in advance.
 Once armed it is kept through the night even with the target reached (it is
 what holds the charge until the peak), and disarmed by day whoever armed it.
