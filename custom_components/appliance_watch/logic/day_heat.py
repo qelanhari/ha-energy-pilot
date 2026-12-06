@@ -60,8 +60,10 @@ DEADLINE = time(17)
 # 2.7-3.6 for 24-36 °C. Their upper edge, so that a start is not short.
 NEED_BASE_KWH: float = 1.6
 NEED_PER_C_KWH: float = 0.07
-# Closer to the target than this, there is no cycle worth a two-hour hold.
-MIN_DELTA_C: float = 3.0
+# Closer to the target than this, the heat pump has nothing to do. Was 3 °C:
+# a tank at 52 °C for 54 then never got battery-assisted heat on a sunny
+# afternoon (6 Dec 2026); the base cost of a cycle already prices the hold.
+MIN_DELTA_C: float = 1.0
 # Sun and battery must cover the heat by this much.
 SAFETY: float = 1.1
 # A cycle kept going on the battery stops when this little is left.

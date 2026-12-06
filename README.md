@@ -419,7 +419,7 @@ The evening's hot water comes before the night's reserve.
    the battery is full. The night's checkpoints remain the fallback.
 
 Never on an unread day, never while a machine still has to heat (its draw is
-not in the sum), never below 3 °C of need.
+not in the sum), never below 1 °C of need.
 
 **On a Rouge day** the heat must not make the house buy a peak hour, now or
 tonight. It starts (still to end by 17:00) only if:

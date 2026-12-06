@@ -711,4 +711,7 @@ def _decide_impl(i: Inputs, thr: Thresholds) -> Decision:
             "heat_solar",
         )
 
-    return Decision(False, False, "HP · no surplus — wait", "wait")
+    wanted_w = thr.heater_nominal_w + thr.surplus_safety_margin_w
+    return Decision(False, False,
+                    f"HP · surplus {max(0.0, -i.grid_smooth_w):.0f} W < {wanted_w:.0f} W — wait",
+                    "wait")

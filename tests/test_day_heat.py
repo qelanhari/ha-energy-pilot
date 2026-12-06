@@ -71,7 +71,7 @@ def test_the_need_grows_with_the_distance_to_the_target():
     assert need_kwh(45.0, 54.5) == pytest.approx(1.6 + 0.07 * 9.5)
 
 
-@pytest.mark.parametrize("middle", [None, 52.3])
+@pytest.mark.parametrize("middle", [None, 53.8])
 def test_no_cycle_for_an_unread_or_nearly_full_tank(middle):
     assert need_kwh(middle, 54.5) is None
 
@@ -367,3 +367,7 @@ def test_on_rouge_a_cycle_past_its_hold_goes_on_only_if_the_evening_holds(rouge,
                     heater_power_w=650.0, tank_middle_c=50.0)
     assert decide(going, thr, LOCKED, heat(usable_kwh=8.0), sky(400.0)).signal_switch_on
     assert decide(going, thr, LOCKED, heat(usable_kwh=2.0), sky(400.0)) is LOCKED
+
+
+def test_a_tank_two_degrees_short_is_worth_a_cycle():
+    assert need_kwh(52.3, 54.5) == pytest.approx(1.6 + 0.07 * 2.2)
