@@ -86,8 +86,8 @@ CONF_SOLAR_FORECAST_ENTRY: Final = "solar_forecast_entry"
 # Measured draw of the Atlantic heat pump, not its 800 W nameplate.
 DEFAULT_HEATER_NOMINAL_W: Final = 650.0
 
-# Home battery (Victron MultiPlus-II, GX) and the clim. Read only for now:
-# the pilot learns what is usable and what the night needs, and advises.
+# Home battery (Victron MultiPlus-II, GX) and the clim. Read and learned;
+# driven only through the ESS levers below, and only while its switch is on.
 # Without the SoC the battery is left out; without the clim's meter, the clim.
 BATTERY: Final = "batterie"
 CONF_BATT_SOC: Final = "battery_soc_entity"
@@ -95,7 +95,8 @@ CONF_BATT_SOC: Final = "battery_soc_entity"
 CONF_BATT_POWER: Final = "battery_power_entity"
 CONF_BATT_DC_IN: Final = "battery_dc_charged_entity"
 CONF_BATT_DC_OUT: Final = "battery_dc_discharged_entity"
-# The MultiPlus's own counters: AC in to the inverter, inverter out to AC in.
+# The MultiPlus's own counters, one entity or several summed: everything
+# that enters the inverter (from AC in, from AC out) and everything it gives.
 CONF_BATT_AC_IN: Final = "battery_ac_charged_entity"
 CONF_BATT_AC_OUT: Final = "battery_ac_discharged_entity"
 CONF_BATT_CONNECTED: Final = "battery_connected_entity"
@@ -103,6 +104,26 @@ CONF_BATT_ALARMS: Final = "battery_alarm_entities"
 CONF_BATT_CAPACITY: Final = "battery_capacity_kwh"
 CONF_BATT_FLOOR: Final = "battery_floor_pct"
 CONF_BATT_CEILING: Final = "battery_ceiling_pct"
+# The MultiPlus's AC powers. In minus out is what the inverter/charger takes
+# (> 0) or gives, measured — with an external current sensor, "in" is the
+# grid and "out" the house, and neither alone is the battery. Without them
+# the DC power stands in, through the learned efficiencies.
+CONF_BATT_AC_POWER_IN: Final = "battery_ac_input_power_entity"
+CONF_BATT_AC_POWER_OUT: Final = "battery_ac_output_power_entity"
+# Cell voltages, for the spread shown next to the last full charge.
+CONF_BATT_CELLS: Final = "battery_cell_entities"
+# Days without a full charge before one is due (0: never).
+CONF_BATT_BALANCE_DAYS: Final = "battery_balance_days"
+# The ESS levers, used only while « Pilotage batterie » is on. The grid
+# setpoint (Settings/CGwacs/AcPowerSetPoint), and one scheduled-charge slot
+# of the GX: its SoC and its enable switch, its start and duration.
+CONF_ESS_SETPOINT: Final = "ess_setpoint_entity"
+CONF_ESS_STRICT_W: Final = "ess_setpoint_strict_w"
+CONF_ESS_RELAXED_W: Final = "ess_setpoint_relaxed_w"
+CONF_ESS_SLOT_ENABLED: Final = "ess_slot_enabled_entity"
+CONF_ESS_SLOT_SOC: Final = "ess_slot_soc_entity"
+CONF_ESS_SLOT_START: Final = "ess_slot_start_entity"
+CONF_ESS_SLOT_DURATION: Final = "ess_slot_duration_entity"
 CONF_CLIM_POWER: Final = "clim_power_entity"
 # The climate entity whose state says heat / cool / off for the whole house.
 CONF_CLIM_MODE: Final = "clim_mode_entity"

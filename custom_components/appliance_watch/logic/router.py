@@ -30,8 +30,10 @@ from __future__ import annotations
 
 from dataclasses import dataclass, replace
 
+from . import day_heat
 from .loads import pool as pool_load
 from .loads import water_heater as water_load
+from .solar_curve import Sky
 from .solar_start import WASHER_PROFILE
 
 # Fallback average draw per appliance, used until enough cycles have been
@@ -172,6 +174,9 @@ def route(
     pool_inputs: pool_load.Inputs,
     pool_thr: pool_load.Thresholds,
     running: list[RunningAppliance] | None = None,
+    *,
+    heat: day_heat.DayHeat | None = None,
+    sky: Sky | None = None,
 ) -> Allocation:
     """Decide for every load, in priority order.
 
@@ -181,6 +186,10 @@ def route(
     left to decide. The pump stops in seconds, so it may use the surplus while
     a machine waits or pauses between heats, and makes way the moment one
     heats (see ``SolarRouter``).
+
+    With a battery, ``grid_smooth_w`` is the meter with the battery's power
+    put back (``battery_control.router_grid_w``), and ``heat`` lets the
+    heater's day cycle count on what the battery holds (:mod:`day_heat`).
     """
     running = running or []
     reserve = appliance_reserve_w(running)
@@ -193,9 +202,9 @@ def route(
     water_grid = grid_smooth_w - yielded
     if not already_engaged:
         water_grid += reserve
-    water = water_load.decide(
-        replace(water_inputs, grid_smooth_w=water_grid), water_thr
-    )
+    seen = replace(water_inputs, grid_smooth_w=water_grid)
+    water = day_heat.decide(seen, water_thr, water_load.decide(seen, water_thr),
+                            heat, sky, reserve_w=reserve)
 
     # What the heater will actually add to the meter, if it runs. When it is
     # already drawing, it is in the reading and claims nothing more.

@@ -1,4 +1,5 @@
-"""Wiring of the battery and the clim: read, learned, advised — never driven.
+"""Wiring of the battery and the clim: read, learned, advised — and driven
+only through the ESS levers, only while its switch is on.
 
 The judgement is tested on the pure modules; what matters here is that the
 right entities are read, that nothing appears unconfigured, that an alarm or
@@ -11,14 +12,31 @@ pytest.importorskip("pytest_homeassistant_custom_component")
 
 from homeassistant.core import callback
 from pytest_homeassistant_custom_component.common import MockConfigEntry
-from test_router_setup import ROUTER, TEMPO, _Integration, mocked, run, sunny_noon
-from test_setup import DATA, entity_id, power, setup_entry
+from test_router_setup import (
+    CONTACTOR,
+    HC,
+    ROUTER,
+    TEMPO,
+    _Integration,
+    mocked,
+    run,
+    sunny_noon,
+)
+from test_setup import DATA, SOLAR, entity_id, power, setup_entry
 
 from custom_components.appliance_watch.battery_manager import EVENT_BATTERY
 from custom_components.appliance_watch.const import (
+    CONF_BATT_AC_POWER_IN,
+    CONF_BATT_AC_POWER_OUT,
     CONF_BATT_ALARMS,
     CONF_BATT_CONNECTED,
     CONF_BATT_SOC,
+    CONF_ESS_SETPOINT,
+    CONF_ESS_SLOT_DURATION,
+    CONF_ESS_SLOT_ENABLED,
+    CONF_ESS_SLOT_SOC,
+    CONF_ESS_SLOT_START,
+    CONF_SOLAR,
     CONF_CLIM_MODE,
     CONF_CLIM_POWER,
     CONF_OUTDOOR_TEMP,
@@ -144,3 +162,316 @@ async def test_the_clim_is_learned_and_kept(hass, eve):
 
     battery = hass.data[DOMAIN][entry.entry_id].battery
     assert battery.clim_night_w == pytest.approx(1000.0)
+
+
+# ------------------------------------------------------- driving the ESS
+
+SETPOINT = "number.gx_consigne_reseau"
+SLOT_ON = "switch.gx_creneau_actif"
+SLOT_SOC = "number.gx_creneau_soc"
+SLOT_START = "time.gx_creneau_debut"
+SLOT_DURATION = "number.gx_creneau_duree"
+AC_IN = "sensor.multiplus_entree"
+AC_OUT = "sensor.multiplus_sortie"
+
+LEVERS = {CONF_ESS_SETPOINT: SETPOINT, CONF_ESS_SLOT_ENABLED: SLOT_ON,
+          CONF_ESS_SLOT_SOC: SLOT_SOC, CONF_ESS_SLOT_START: SLOT_START,
+          CONF_ESS_SLOT_DURATION: SLOT_DURATION, CONF_SOLAR: SOLAR}
+METERED = {CONF_BATT_AC_POWER_IN: AC_IN, CONF_BATT_AC_POWER_OUT: AC_OUT}
+DRIVEN = ROUTER | BATTERY | LEVERS | {CONF_TEMPO_NEXT: NEXT}
+
+
+def ess_as_found(hass, pv_w: float = 0.0) -> None:
+    """The GX as the owner left it: +30 W, slot 0 never used."""
+    hass.states.async_set(SETPOINT, "30")
+    hass.states.async_set(SLOT_ON, "off")
+    hass.states.async_set(SLOT_SOC, "50")
+    hass.states.async_set(SLOT_START, "00:00:00")
+    hass.states.async_set(SLOT_DURATION, "0.0")
+    power(hass, SOLAR, pv_w)
+
+
+async def with_time(hass):
+    """`mocked`, plus the time platform the slot's start is written through."""
+    turn_on, turn_off, set_value = await mocked(hass)
+
+    async def handle(call):
+        set_value.append(call)
+        hass.states.async_set(call.data["entity_id"], call.data["time"])
+
+    hass.services.async_register("time", "set_value", handle)
+    return turn_on, turn_off, set_value
+
+
+def battery_of(hass, entry):
+    return hass.data[DOMAIN][entry.entry_id].battery
+
+
+def written(calls, entity) -> list:
+    return [call.data.get("value", call.data.get("time")) for call in calls
+            if call.data["entity_id"] == entity]
+
+
+@pytest.fixture
+def noon(freezer):
+    freezer.move_to("2026-07-15 10:00:00+00:00")
+    return freezer
+
+
+async def test_without_a_lever_there_is_no_switch(hass):
+    battery_ok(hass)
+    entry = await setup_entry(hass, DATA | BATTERY)
+    assert entity_id(hass, entry, "batterie_pilotage_batterie") is None
+
+
+async def test_the_switch_is_off_by_default_and_nothing_is_written(hass, noon):
+    sunny_noon(hass)
+    battery_ok(hass)
+    ess_as_found(hass, pv_w=2000)
+    _, _, set_value = await with_time(hass)
+    entry = await setup_entry(hass, DRIVEN)
+    await run(hass, noon, minutes=15)
+
+    assert hass.states.get(entity_id(hass, entry, "batterie_pilotage_batterie")).state == "off"
+    assert written(set_value, SETPOINT) == []
+    plan = hass.states.get(entity_id(hass, entry, "batterie_plan_batterie"))
+    assert (plan.attributes["pilotage"], plan.attributes["consigne_reseau_w"]) == (False, -50.0)
+
+
+async def test_driven_the_setpoint_goes_strict_once_the_panels_have_held(hass, noon):
+    sunny_noon(hass)
+    battery_ok(hass)
+    ess_as_found(hass, pv_w=2000)
+    _, _, set_value = await with_time(hass)
+    entry = await setup_entry(hass, DRIVEN)
+    await battery_of(hass, entry).async_set_driving(True)
+
+    await run(hass, noon, minutes=5)
+    assert written(set_value, SETPOINT) == []
+    await run(hass, noon, minutes=30)
+    assert written(set_value, SETPOINT) == [-50.0]
+
+
+async def test_a_setpoint_changed_behind_its_back_is_put_right_but_not_at_once(hass, noon):
+    sunny_noon(hass)
+    battery_ok(hass)
+    ess_as_found(hass, pv_w=2000)
+    _, _, set_value = await with_time(hass)
+    entry = await setup_entry(hass, DRIVEN)
+    await battery_of(hass, entry).async_set_driving(True)
+    await run(hass, noon, minutes=12)
+
+    hass.states.async_set(SETPOINT, "200")
+    await run(hass, noon, minutes=10)
+    assert written(set_value, SETPOINT) == [-50.0]
+    await run(hass, noon, minutes=25)
+    assert written(set_value, SETPOINT) == [-50.0, -50.0]
+
+
+async def test_an_alarm_keeps_the_setpoint_relaxed(hass, noon):
+    sunny_noon(hass)
+    battery_ok(hass)
+    hass.states.async_set(ALARM, "warning")
+    ess_as_found(hass, pv_w=2000)
+    _, _, set_value = await with_time(hass)
+    entry = await setup_entry(hass, DRIVEN)
+    await battery_of(hass, entry).async_set_driving(True)
+    await run(hass, noon, minutes=30)
+    assert written(set_value, SETPOINT) == []
+
+
+async def test_unloading_hands_the_relaxed_setpoint_back(hass, noon):
+    sunny_noon(hass)
+    battery_ok(hass)
+    ess_as_found(hass, pv_w=2000)
+    _, _, set_value = await with_time(hass)
+    entry = await setup_entry(hass, DRIVEN)
+    await battery_of(hass, entry).async_set_driving(True)
+    await run(hass, noon, minutes=12)
+
+    assert await hass.config_entries.async_unload(entry.entry_id)
+    assert written(set_value, SETPOINT) == [-50.0, 30.0]
+
+
+async def test_switched_off_the_ess_is_as_it_was_found(hass, noon):
+    sunny_noon(hass)
+    battery_ok(hass)
+    ess_as_found(hass, pv_w=2000)
+    hass.states.async_set(SLOT_ON, "on")
+    _, turn_off, set_value = await with_time(hass)
+    entry = await setup_entry(hass, DRIVEN)
+    battery = battery_of(hass, entry)
+    await battery.async_set_driving(True)
+    await run(hass, noon, minutes=12)
+
+    await battery.async_set_driving(False)
+    assert hass.states.get(SETPOINT).state == "30.0"
+    assert hass.states.get(SLOT_ON).state == "off"
+
+
+async def test_driving_survives_a_restart(hass, noon):
+    battery_ok(hass)
+    ess_as_found(hass)
+    await with_time(hass)
+    entry = await setup_entry(hass, DRIVEN)
+    await battery_of(hass, entry).async_set_driving(True)
+    assert await hass.config_entries.async_reload(entry.entry_id)
+    assert battery_of(hass, entry).driving is True
+
+
+async def test_the_eve_of_rouge_arms_the_gx_slot_to_a_full_battery(hass, eve):
+    await hass.config.async_set_time_zone("Europe/Paris")
+    sunny_noon(hass, export_w=-800)
+    hass.states.async_set("sun.sun", "below_horizon")
+    hass.states.async_set(HC, "on")
+    hass.states.async_set(NEXT, "Rouge")
+    battery_ok(hass, "30")
+    ess_as_found(hass)
+    turn_on, _, set_value = await with_time(hass)
+    entry = await setup_entry(hass, DRIVEN)
+    await battery_of(hass, entry).async_set_driving(True)
+    await run(hass, eve, minutes=2)
+
+    assert written(set_value, SLOT_START) == ["22:00:00"]
+    assert written(set_value, SLOT_DURATION) == [480.0]
+    assert written(set_value, SLOT_SOC) == [100.0]
+    assert [call.data["entity_id"] for call in turn_on] == [SLOT_ON]
+    # 23:00, Bleu off-peak, no sun: the setpoint stays where it was.
+    assert written(set_value, SETPOINT) == []
+
+
+async def test_the_armed_slot_is_kept_through_the_night_and_disarmed_at_the_peak(hass, eve):
+    await hass.config.async_set_time_zone("Europe/Paris")
+    sunny_noon(hass, export_w=-800)
+    hass.states.async_set("sun.sun", "below_horizon")
+    hass.states.async_set(HC, "on")
+    hass.states.async_set(NEXT, "Rouge")
+    battery_ok(hass, "30")
+    ess_as_found(hass)
+    _, turn_off, _ = await with_time(hass)
+    entry = await setup_entry(hass, DRIVEN)
+    await battery_of(hass, entry).async_set_driving(True)
+    await run(hass, eve, minutes=2)
+
+    battery_ok(hass, "100")                     # charged: the plan says "enough"
+    await run(hass, eve, minutes=5 * 60)        # 04:02
+    assert hass.states.get(SLOT_ON).state == "on"
+    hass.states.async_set(HC, "off")
+    await run(hass, eve, minutes=2 * 60)        # 06:02
+    assert [call.data["entity_id"] for call in turn_off] == [SLOT_ON]
+
+
+async def test_a_slot_whose_soc_is_refused_is_not_armed(hass, eve):
+    await hass.config.async_set_time_zone("Europe/Paris")
+    sunny_noon(hass, export_w=-800)
+    hass.states.async_set(HC, "on")
+    hass.states.async_set(NEXT, "Rouge")
+    battery_ok(hass, "30")
+    ess_as_found(hass)
+    turn_on, _, _ = await with_time(hass)
+    entry = await setup_entry(hass, DRIVEN | {CONF_ESS_SLOT_SOC: ""})
+    await battery_of(hass, entry).async_set_driving(True)
+    await run(hass, eve, minutes=2)
+    assert turn_on == []
+
+
+# ------------------------------------------- what the battery hides from the meter
+
+
+async def test_the_router_sees_the_surplus_the_battery_stores(hass, noon):
+    sunny_noon(hass, export_w=50)               # the ESS pins the grid at −50 W
+    battery_ok(hass)
+    power(hass, AC_IN, -50)
+    power(hass, AC_OUT, -1450)                  # 1 400 W into the battery
+    await mocked(hass)
+    entry = await setup_entry(hass, ROUTER | BATTERY | METERED)
+    await run(hass, noon, minutes=1)
+
+    router = hass.data[DOMAIN][entry.entry_id].router
+    assert router.memory.grid_smooth_w == pytest.approx(-1450.0)
+    assert router.allocation.water.signal_switch_on
+
+
+async def test_a_discharge_is_not_taken_for_a_quiet_meter(hass, noon):
+    sunny_noon(hass, export_w=50)
+    battery_ok(hass)
+    power(hass, AC_IN, -50)
+    power(hass, AC_OUT, 950)                    # 1 000 W out of the battery
+    await mocked(hass)
+    entry = await setup_entry(hass, ROUTER | BATTERY | METERED)
+    await run(hass, noon, minutes=1)
+    assert hass.data[DOMAIN][entry.entry_id].router.memory.grid_smooth_w == pytest.approx(950.0)
+
+
+async def test_on_a_rouge_peak_hour_the_battery_charge_stays_hidden(hass, noon):
+    sunny_noon(hass, export_w=50)
+    hass.states.async_set(TEMPO, "Rouge")
+    battery_ok(hass)
+    power(hass, AC_IN, -50)
+    power(hass, AC_OUT, -1450)
+    await mocked(hass)
+    entry = await setup_entry(hass, ROUTER | BATTERY | METERED)
+    await run(hass, noon, minutes=1)
+    assert hass.data[DOMAIN][entry.entry_id].router.memory.grid_smooth_w == pytest.approx(-50.0)
+
+
+async def test_the_battery_charge_is_not_the_house(hass, noon):
+    sunny_noon(hass, export_w=50)               # total 900 W, pump 160 W, laundry 2 W
+    battery_ok(hass)
+    power(hass, AC_IN, -50)
+    power(hass, AC_OUT, -450)                   # 400 W of that total is the battery
+    await mocked(hass)
+    entry = await setup_entry(hass, ROUTER | BATTERY | METERED)
+    await run(hass, noon, minutes=1)
+    assert hass.data[DOMAIN][entry.entry_id].residual_w == pytest.approx(900 - 160 - 2 - 400)
+
+
+async def test_an_unread_multiplus_suspends_the_residual(hass, noon):
+    sunny_noon(hass, export_w=50)
+    battery_ok(hass)
+    power(hass, AC_IN, -50)
+    hass.states.async_set(AC_OUT, "unavailable")
+    await mocked(hass)
+    entry = await setup_entry(hass, ROUTER | BATTERY | METERED)
+    await run(hass, noon, minutes=1)
+    assert hass.data[DOMAIN][entry.entry_id].residual_w is None
+
+
+# ------------------------------------------------ hot water with the battery
+
+
+async def _day_curve(hass, monkeypatch, config, watts: float):
+    import custom_components.appliance_watch.forecast_source as source_module
+
+    source = MockConfigEntry(domain="open_meteo_solar_forecast", title="Toit")
+    source.add_to_hass(hass)
+    payload = {"wh_hours": {f"2026-07-15T{h:02d}:00:00+00:00": watts for h in range(6, 18)}}
+
+    async def fake_integration(hass, domain):
+        return _Integration(payload)
+
+    monkeypatch.setattr(source_module, "async_get_integration", fake_integration)
+    return await setup_entry(hass, config | {"solar_forecast_entry": source.entry_id})
+
+
+async def test_the_heater_starts_on_sun_and_battery_when_the_surplus_alone_is_short(
+        hass, noon, monkeypatch):
+    await hass.config.async_set_time_zone("Europe/Paris")
+    sunny_noon(hass, export_w=50)               # 12:00 local, grid pinned
+    battery_ok(hass, "60")                      # ~5.9 kWh above the floor
+    ess_as_found(hass, pv_w=900)
+    power(hass, AC_IN, -50)
+    power(hass, AC_OUT, -350)                   # 300 W of surplus: never 850 W
+    turn_on, _, _ = await with_time(hass)
+    entry = await _day_curve(hass, monkeypatch, DRIVEN | METERED, watts=900)
+    coordinator = hass.data[DOMAIN][entry.entry_id]
+    await coordinator.router.async_set_piloting(True)
+    await run(hass, noon, minutes=12)
+    assert CONTACTOR not in [call.data["entity_id"] for call in turn_on]
+
+    seen: list = []
+    hass.bus.async_listen("appliance_watch_routeur", callback(lambda e: seen.append(e.data)))
+    await coordinator.battery.async_set_driving(True)
+    await run(hass, noon, minutes=1)
+    assert CONTACTOR in [call.data["entity_id"] for call in turn_on]
+    assert "soleil + batterie" in seen[0]["raison"]

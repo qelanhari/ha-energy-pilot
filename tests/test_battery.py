@@ -123,3 +123,51 @@ def test_the_memory_survives_a_restart():
 
 def test_an_unreadable_memory_starts_afresh():
     assert memory_from_dict({"charge_eff": "x"}) == BatteryMemory()
+
+
+# ------------------------------------------------- ceiling, balancing, cells
+
+
+def test_the_ceiling_is_full_on_rouge_and_when_a_balancing_is_due():
+    from logic.battery import effective_spec
+    spec = BatterySpec(ceiling_pct=95.0)
+    assert effective_spec(spec, rouge=False, balancing=False).ceiling_pct == 95.0
+    assert effective_spec(spec, rouge=True, balancing=False).ceiling_pct == 100.0
+    assert effective_spec(spec, rouge=False, balancing=True).ceiling_pct == 100.0
+
+
+def test_a_full_charge_is_due_after_its_interval_and_never_at_zero():
+    from datetime import date
+
+    from logic.battery import balance_due
+    today = date(2026, 12, 20)
+    assert balance_due(date(2026, 12, 6), today, 14) is True
+    assert balance_due(date(2026, 12, 7), today, 14) is False
+    assert balance_due(date(2026, 1, 1), today, 0) is False
+    assert balance_due(None, today, 14) is False
+
+
+def test_the_balancing_clock_starts_when_the_battery_is_first_watched():
+    from datetime import date
+    memory = BatteryMemory()
+    memory.saw(40.0, date(2026, 12, 6))
+    assert (memory.last_full, memory.since) == (None, date(2026, 12, 6))
+    memory.saw(100.0, date(2026, 12, 9))
+    assert memory.since == date(2026, 12, 9)
+    memory.saw(None, date(2026, 12, 10))
+    assert memory_from_dict(memory_as_dict(memory)).last_full == date(2026, 12, 9)
+
+
+def test_full_is_judged_at_the_ceiling_of_the_day():
+    from logic.battery import is_full
+    assert is_full(95.0, BatterySpec(ceiling_pct=95.0))
+    assert not is_full(95.0, BatterySpec(ceiling_pct=100.0))
+    assert is_full(99.6, BatterySpec(ceiling_pct=100.0))
+    assert not is_full(None, BatterySpec())
+
+
+def test_the_cell_spread_needs_every_cell():
+    from logic.battery import cell_spread_mv
+    assert cell_spread_mv([3.259, 3.246, 3.250]) == 13.0
+    assert cell_spread_mv([3.259, None]) is None
+    assert cell_spread_mv([]) is None

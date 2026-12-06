@@ -1,14 +1,25 @@
-"""Home Assistant side of the home battery and the clim: read, learn, advise.
+"""Home Assistant side of the home battery and the clim: read, learn, plan —
+and, while « Pilotage batterie » is on, move the ESS's two levers.
 
 The judgement is in :mod:`logic.battery`, :mod:`logic.climate_model`,
-:mod:`logic.night_need` and :mod:`logic.energy_plan`. This reads the GX, the
-MultiPlus, the clim's meter and the Tempo colours, keeps what was learned,
-and publishes the night's plan — an event when it changes. It drives
-nothing: the battery is offline, and no lever is trusted before the traces.
+:mod:`logic.night_need`, :mod:`logic.energy_plan`, :mod:`logic.day_heat` and
+:mod:`logic.battery_control`. This reads the GX, the MultiPlus, the clim's
+meter and the Tempo colours, keeps what was learned, publishes the night's
+plan, and tells the router what the battery hides from the meter.
 
-What survives a restart: the learned efficiencies, their counter anchors and
-the clim model. Not the hour being watched, nor the plan: both are rebuilt
-within a tick or an hour.
+Two levers, both the GX's own, both safe if Home Assistant dies:
+
+* the grid setpoint — a few tens of watts either side of zero, bounded in
+  ``battery_control``, put back to its relaxed value when the integration
+  unloads or Home Assistant stops;
+* one scheduled-charge slot — the GX ends it by itself, at its SoC or at the
+  end of off-peak.
+
+Off, nothing is written: the plan and the wanted setpoint are only shown.
+
+What survives a restart: the learned efficiencies, their counter anchors, the
+day of the last full charge, the clim model and the switch. Not the hour
+being watched, nor the plan, nor the sun's steadiness: all rebuilt in minutes.
 """
 
 from __future__ import annotations
@@ -19,15 +30,20 @@ from typing import Any
 
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
+from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.storage import Store
 from homeassistant.util import dt as dt_util
 
 from .const import (
     CONF_BATT_AC_IN,
     CONF_BATT_AC_OUT,
+    CONF_BATT_AC_POWER_IN,
+    CONF_BATT_AC_POWER_OUT,
     CONF_BATT_ALARMS,
+    CONF_BATT_BALANCE_DAYS,
     CONF_BATT_CAPACITY,
     CONF_BATT_CEILING,
+    CONF_BATT_CELLS,
     CONF_BATT_CONNECTED,
     CONF_BATT_DC_IN,
     CONF_BATT_DC_OUT,
@@ -36,26 +52,57 @@ from .const import (
     CONF_BATT_SOC,
     CONF_CLIM_MODE,
     CONF_CLIM_POWER,
+    CONF_CONTACTOR,
+    CONF_ESS_RELAXED_W,
+    CONF_ESS_SETPOINT,
+    CONF_ESS_SLOT_DURATION,
+    CONF_ESS_SLOT_ENABLED,
+    CONF_ESS_SLOT_SOC,
+    CONF_ESS_SLOT_START,
+    CONF_ESS_STRICT_W,
     CONF_OUTDOOR_TEMP,
+    CONF_SOLAR,
+    CONF_TEMPO_HC,
     DOMAIN,
     STORAGE_VERSION,
     entry_value,
 )
 from .logic.battery import (
+    DEFAULT_BALANCE_DAYS,
     BatteryMemory,
     BatterySpec,
     Health,
     ac_power_w,
+    balance_due,
+    cell_spread_mv,
     counters,
+    effective_spec,
     headroom_kwh,
     healthy,
+    is_full,
     memory_as_dict,
     memory_from_dict,
     usable_kwh,
 )
+from .logic.battery_control import (
+    SLOT_MINUTES,
+    SLOT_START,
+    BatteryView,
+    Setpoint,
+    SetpointConfig,
+    SunWatch,
+    WriteBudget,
+    battery_first,
+    bounded,
+    needs_write,
+    slot_wanted,
+    wanted_setpoint,
+)
 from .logic.climate_model import ClimModel, mode_of, model_as_dict, model_from_dict
+from .logic.day_heat import DayHeat, SunSteadiness
 from .logic.energy_plan import BatteryOrder, PlanInputs, plan
 from .logic.night_need import NightNeed, night_need
+from .logic.tempo import is_rouge
 from .readings import Reader, Readings
 from .solar_router import SolarRouter
 
@@ -65,7 +112,7 @@ SAVE_DELAY_S = 60
 
 
 class BatteryManager:
-    """Reads the battery and the clim; learns; says what tonight should be."""
+    """Reads the battery and the clim; learns; plans; drives the ESS if asked."""
 
     def __init__(self, hass: HomeAssistant, entry: ConfigEntry, state: Reader,
                  router: SolarRouter) -> None:
@@ -77,12 +124,18 @@ class BatteryManager:
             hass, STORAGE_VERSION, f"{DOMAIN}.{entry.entry_id}.batterie")
         self.memory = BatteryMemory()
         self.clim = ClimModel()
+        self.driving = False
         self.soc_pct: float | None = None
         self.power_w: float | None = None
         self.healthy = False
         self.clim_night_w: float | None = None
         self.need: NightNeed | None = None
         self.order: BatteryOrder | None = None
+        self.setpoint: Setpoint | None = None
+        self.view = BatteryView()
+        self.sun = SunWatch()
+        self.steadiness = SunSteadiness()
+        self._budget = WriteBudget()
         self._last_at: datetime | None = None
 
     # ------------------------------------------------------------ settings
@@ -99,7 +152,24 @@ class BatteryManager:
     def configured(self) -> bool:
         return self.has_battery or self.has_clim
 
-    def spec(self) -> BatterySpec:
+    @property
+    def measures_power(self) -> bool:
+        """The battery's power can be put back into the meter."""
+        return self.has_battery and (
+            self._read.entity(CONF_BATT_POWER) is not None or self._measures_ac)
+
+    @property
+    def _measures_ac(self) -> bool:
+        return (self._read.entity(CONF_BATT_AC_POWER_IN) is not None
+                and self._read.entity(CONF_BATT_AC_POWER_OUT) is not None)
+
+    @property
+    def can_drive(self) -> bool:
+        """At least one lever is configured: the switch has something to do."""
+        return self.has_battery and bool(
+            self._read.entity(CONF_ESS_SETPOINT) or self._read.entity(CONF_ESS_SLOT_ENABLED))
+
+    def base_spec(self) -> BatterySpec:
         base = BatterySpec()
         return BatterySpec(
             capacity_kwh=float(entry_value(self.entry, CONF_BATT_CAPACITY, base.capacity_kwh)),
@@ -107,17 +177,44 @@ class BatteryManager:
             ceiling_pct=float(entry_value(self.entry, CONF_BATT_CEILING, base.ceiling_pct)),
         )
 
+    @property
+    def balance_due(self) -> bool:
+        days = float(entry_value(self.entry, CONF_BATT_BALANCE_DAYS, DEFAULT_BALANCE_DAYS))
+        return balance_due(self.memory.since, dt_util.now().date(), days)
+
+    def spec(self) -> BatterySpec:
+        """The battery with today's ceiling: 100 % on Rouge, its eve, or when
+        a full charge is due."""
+        rouge = is_rouge(self.router.tempo_today()) or is_rouge(self.router.tempo_tomorrow())
+        return effective_spec(self.base_spec(), rouge=rouge, balancing=self.balance_due)
+
+    def setpoint_config(self) -> SetpointConfig:
+        base = SetpointConfig()
+        return SetpointConfig(
+            strict_w=float(entry_value(self.entry, CONF_ESS_STRICT_W, base.strict_w)),
+            relaxed_w=float(entry_value(self.entry, CONF_ESS_RELAXED_W, base.relaxed_w)))
+
     # --------------------------------------------------------- persistence
 
     async def async_load(self) -> None:
         data = await self._store.async_load() or {}
         self.memory = memory_from_dict(data.get("batterie"))
         self.clim = model_from_dict(data.get("clim"))
+        self.driving = bool(data.get("pilotage", False))
+
+    def _as_dict(self) -> dict[str, Any]:
+        return {"batterie": memory_as_dict(self.memory), "clim": model_as_dict(self.clim),
+                "pilotage": self.driving}
 
     def _save(self) -> None:
-        self._store.async_delay_save(lambda: {"batterie": memory_as_dict(self.memory),
-                                              "clim": model_as_dict(self.clim)},
-                                     SAVE_DELAY_S)
+        self._store.async_delay_save(self._as_dict, SAVE_DELAY_S)
+
+    async def async_set_driving(self, enabled: bool) -> None:
+        """Off hands the ESS back as it was found: relaxed, slot disarmed."""
+        if not enabled and self.driving:
+            await self.async_release(slot=True)
+        self.driving = enabled
+        await self._store.async_save(self._as_dict())
 
     # ------------------------------------------------------------- reading
 
@@ -129,22 +226,68 @@ class BatteryManager:
     def headroom_kwh(self) -> float | None:
         return headroom_kwh(self.soc_pct, self.spec(), self.memory.eff)
 
+    @property
+    def cell_spread_mv(self) -> float | None:
+        cells = entry_value(self.entry, CONF_BATT_CELLS, []) or []
+        return cell_spread_mv([self._number_of(entity) for entity in cells])
+
+    def _number_of(self, entity_id: str) -> float | None:
+        try:
+            return float(self._read.text_of(entity_id))  # type: ignore[arg-type]
+        except (TypeError, ValueError):
+            return None
+
     def _health(self) -> Health:
         alarms = tuple(self._read.text_of(entity)
                        for entity in entry_value(self.entry, CONF_BATT_ALARMS, []) or [])
         return Health(connected=self._read.is_on(CONF_BATT_CONNECTED), alarms=alarms)
 
+    def _ac_power(self) -> float | None:
+        """Measured at the MultiPlus when both sides are given; else from DC."""
+        if self._measures_ac:
+            ac_in = self._read.watts(CONF_BATT_AC_POWER_IN)
+            ac_out = self._read.watts(CONF_BATT_AC_POWER_OUT)
+            return None if ac_in is None or ac_out is None else ac_in - ac_out
+        return ac_power_w(self._read.watts(CONF_BATT_POWER), self.memory.eff)
+
+    def _pv_w(self) -> float | None:
+        smooth = self.router.memory.pv_smooth_w
+        return smooth if smooth is not None else self._read.watts(CONF_SOLAR)
+
+    def _is_hc(self) -> bool | None:
+        return self._read.is_on(CONF_TEMPO_HC)
+
     # ------------------------------------------------------------- the tick
 
+    def observe(self, now: datetime) -> BatteryView:
+        """Before the router: what the battery does, and what the day allows."""
+        if not self.has_battery:
+            return self.view
+        local = dt_util.as_local(now)
+        self._read_battery(local)
+        pv = self._pv_w()
+        producing = self.sun.feed(local, pv, self.setpoint_config())
+        sky = self.router.sky
+        self.steadiness.feed(local, pv, sky.pv_w(local) if sky else None)
+        heat = DayHeat(usable_kwh=self.usable_kwh, full=is_full(self.soc_pct, self.spec()),
+                       producing=producing, sun_steady=self.steadiness.steady,
+                       sun_ratio=self.steadiness.ratio)
+        self.view = BatteryView(
+            ac_w=self.power_w if self.measures_power else None,
+            first=battery_first(local, self.router.tempo_today(), self._is_hc()),
+            # The heater counts on the battery only when it is driven and well.
+            day_heat=heat if self.driving and self.healthy else None)
+        return self.view
+
     async def process(self, now: datetime) -> None:
-        """Read, learn, plan. Never acts."""
+        """After the router: learn, plan, and drive if asked."""
         if not self.configured:
             return
         local = dt_util.as_local(now)
         self._learn_clim(local, now)
-        if self.has_battery:
-            self._read_battery()
         self._plan(local)
+        if self.has_battery:
+            await self._drive(local)
         self._last_at = now
         self._save()
 
@@ -157,21 +300,19 @@ class BatteryManager:
         self.clim.feed(local, outdoor, self._read.watts(CONF_CLIM_POWER), mode, elapsed)
         self.clim_night_w = self.clim.expected_w(outdoor, mode, night=True)
 
-    def _read_battery(self) -> None:
+    def _read_battery(self, local: datetime) -> None:
         self.soc_pct = self._read.number(CONF_BATT_SOC)
-        self.power_w = ac_power_w(self._read.watts(CONF_BATT_POWER), self.memory.eff)
+        self.power_w = self._ac_power()
         self.healthy = healthy(self._health())
+        self.memory.saw(self.soc_pct, local.date())
         self.memory.feed(counters(self._read.number(CONF_BATT_DC_IN),
                                   self._read.number(CONF_BATT_DC_OUT),
-                                  self._read.number(CONF_BATT_AC_IN),
-                                  self._read.number(CONF_BATT_AC_OUT)))
+                                  self._read.total(CONF_BATT_AC_IN),
+                                  self._read.total(CONF_BATT_AC_OUT)))
 
     def _plan(self, local: datetime) -> None:
         sky = self.router.sky
-        if sky is None:
-            self.need = None
-            return
-        self.need = night_need(local, sky, self.clim_night_w)
+        self.need = night_need(local, sky, self.clim_night_w) if sky else None
         if not self.has_battery:
             return
         outdoor = self._read.number(CONF_OUTDOOR_TEMP)
@@ -180,7 +321,8 @@ class BatteryManager:
             now=local, soc_pct=self.soc_pct, healthy=self.healthy,
             today=self.router.tempo_today(), tomorrow=self.router.tempo_tomorrow(),
             clim_day_w=self.clim.expected_w(outdoor, mode, night=False), sky=sky,
-        ), self.spec(), self.memory.eff)
+            balance_due=self.balance_due,
+        ), self.base_spec(), self.memory.eff)
         self._publish(order)
 
     def _publish(self, order: BatteryOrder) -> None:
@@ -193,3 +335,98 @@ class BatteryManager:
             "type": order.mode, "soc_cible": order.soc_pct,
             "gain_estime_eur": order.gain_eur, "raison": order.reason,
         })
+
+    # ------------------------------------------------------------- driving
+
+    async def _drive(self, local: datetime) -> None:
+        """The wanted setpoint is always worked out, for display; written
+        and the slot moved only while driving."""
+        heating = (self._read.is_on(CONF_CONTACTOR) is True
+                   and self.view.day_heat is not None)
+        self.setpoint = wanted_setpoint(
+            local, healthy=self.healthy, producing=self.sun.producing,
+            colour=self.router.tempo_today(), is_hc=self._is_hc(), heating=heating,
+            cfg=self.setpoint_config())
+        if not self.driving:
+            return
+        await self._drive_setpoint(local, self.setpoint)
+        await self._drive_slot(local)
+
+    async def _drive_setpoint(self, local: datetime, wanted: Setpoint) -> None:
+        entity = self._read.entity(CONF_ESS_SETPOINT)
+        actual = self._read.number(CONF_ESS_SETPOINT)
+        if (entity is None or not needs_write(wanted.watts, actual)
+                or not self._budget.allows(local, self.setpoint_config())):
+            return
+        # Spent even when refused: a GX that says no is not asked every tick.
+        self._budget.spend(local)
+        await self._call("number", "set_value",
+                         {"entity_id": entity, "value": wanted.watts}, wanted.reason)
+
+    async def _drive_slot(self, local: datetime) -> None:
+        entity = self._read.entity(CONF_ESS_SLOT_ENABLED)
+        enabled = self._read.is_on(CONF_ESS_SLOT_ENABLED)
+        order = self.order
+        wanted = slot_wanted(local, order.mode if order else None, enabled)
+        if entity is None or wanted is None or wanted == enabled:
+            return
+        if not wanted:
+            await self._call("switch", "turn_off", {"entity_id": entity},
+                             "fin des heures creuses : créneau de charge désarmé")
+            return
+        if order is None or order.soc_pct is None or not await self._prepare_slot(order):
+            return
+        await self._call("switch", "turn_on", {"entity_id": entity}, order.reason)
+
+    async def _prepare_slot(self, order: BatteryOrder) -> bool:
+        """Start, duration and SoC of the slot, each written only if it
+        differs. Any refusal leaves the slot disarmed."""
+        start = self._read.entity(CONF_ESS_SLOT_START)
+        if start and self._read.text(CONF_ESS_SLOT_START) != f"{SLOT_START:%H:%M:%S}":
+            if not await self._call("time", "set_value", {
+                    "entity_id": start, "time": f"{SLOT_START:%H:%M:%S}"}, order.reason):
+                return False
+        duration = self._read.entity(CONF_ESS_SLOT_DURATION)
+        if duration and self._read.number(CONF_ESS_SLOT_DURATION) != SLOT_MINUTES:
+            if not await self._call("number", "set_value", {
+                    "entity_id": duration, "value": SLOT_MINUTES}, order.reason):
+                return False
+        soc = self._read.entity(CONF_ESS_SLOT_SOC)
+        if soc is None:
+            return False
+        if self._read.number(CONF_ESS_SLOT_SOC) == order.soc_pct:
+            return True
+        return await self._call("number", "set_value", {
+            "entity_id": soc, "value": order.soc_pct}, order.reason)
+
+    async def async_release(self, *, slot: bool = False) -> None:
+        """Hand the ESS back: the relaxed setpoint, whatever the write budget.
+
+        Called when the integration unloads, when Home Assistant stops and
+        when the switch goes off — the last also disarms the slot. A crash
+        gives no such chance: what then stays on the GX is bounded
+        (``battery_control.SETPOINT_BOUND_W``).
+        """
+        if not self.driving:
+            return
+        relaxed = bounded(self.setpoint_config().relaxed_w)
+        entity = self._read.entity(CONF_ESS_SETPOINT)
+        if entity and needs_write(relaxed, self._read.number(CONF_ESS_SETPOINT)):
+            await self._call("number", "set_value", {"entity_id": entity, "value": relaxed},
+                             "pilotage batterie rendu : consigne au repos")
+        enabled = self._read.entity(CONF_ESS_SLOT_ENABLED)
+        if slot and enabled and self._read.is_on(CONF_ESS_SLOT_ENABLED):
+            await self._call("switch", "turn_off", {"entity_id": enabled},
+                             "pilotage batterie rendu : créneau désarmé")
+
+    async def _call(self, domain: str, service: str, data: dict[str, Any],
+                    reason: str) -> bool:
+        try:
+            await self.hass.services.async_call(domain, service, data, blocking=True)
+        except (HomeAssistantError, ValueError) as err:
+            _LOGGER.warning("Batterie : %s.%s refusé (%s) : %s", domain, service, reason, err)
+            return False
+        _LOGGER.info("Batterie : %s.%s %s — %s", domain, service, data, reason)
+        self.hass.bus.async_fire(EVENT_BATTERY, {
+            "type": "commande", "service": f"{domain}.{service}", **data, "raison": reason})
+        return True

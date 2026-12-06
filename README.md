@@ -212,7 +212,7 @@ Assistant restarted in between, say — is **not started**: a poll after the
 sleep would read the default programme. The waiting sensor says
 `programme non mémorisé`.
 
-### Solar router — machines, then water heater, then pool pump
+### Solar router — machines, then water heater, then pool pump, then battery
 
 Replaces the `dhwp_smart` and `pool_pump` integrations, which each smoothed
 the same grid meter and claimed the same surplus. One smoothed grid
@@ -357,38 +357,117 @@ day-ahead (0.86 hour by hour) against 0.74 for Forecast.Solar. The panels are
 set at azimuth 245°, tilt 45°: their physical 225° plus the morning shade of
 the main roof, as fitted on 30 days of production.
 
-### Battery and clim — read, learned, advised
+### Battery and clim — read, learned, and driven on request
 
 A *Batterie* device appears once the battery's state of charge, or the
-clim's meter, is set in Options (third step). For now it **drives nothing**:
-the battery is not commissioned, and no lever is trusted before traces.
+clim's meter, is set in Options (third step). It is read and learned at once;
+it is **driven only while `switch.batterie_pilotage_batterie` is on** (off by
+default; the switch exists once an ESS lever is set).
 
 | Entity | Use |
 |---|---|
-| `sensor.batterie_energie_utilisable` | AC kWh above the floor (20 % by default), after the inverter's losses |
-| `sensor.batterie_place_disponible` | AC kWh it takes to reach the ceiling (95 %) |
+| `sensor.batterie_energie_utilisable` | AC kWh above the floor (20 % by default), after the inverter's losses. Attributes: `derniere_charge_complete`, `charge_complete_due`, `ecart_cellules_mv` |
+| `sensor.batterie_place_disponible` | AC kWh it takes to reach the ceiling of the day |
 | `sensor.batterie_besoin_nuit` | kWh the house will ask for, from when the forecast stops covering it until it covers it again: learned house profile + clim |
-| `sensor.batterie_plan_batterie` | `auto` or `grid_charge`, with `raison`, `soc_cible_pct`, `gain_estime_eur` |
+| `sensor.batterie_plan_batterie` | `auto`, `grid_charge` or `balance_charge`, with `raison`, `soc_cible_pct`, `gain_estime_eur`, `pilotage`, `consigne_reseau_w`, `raison_consigne`, `priorite` |
 | `sensor.batterie_rendement_batterie` | round trip, learned from the GX's DC counters against the MultiPlus's AC ones (94 % × 92 % until then) |
 | `sensor.batterie_clim_nuit` | the clim's expected mean draw tonight; attributes list every learned bin |
 | `binary_sensor.batterie_batterie_saine` | connected, and every alarm read as `no_alarm` |
+| `switch.batterie_pilotage_batterie` | lets the pilot write the grid setpoint and the charge slot, and the heater count on the battery |
 
-**Charging from the grid pays only the eve of a Rouge day.** A kWh bought
-tonight off-peak and given back tomorrow on peak is worth
-`round trip × HP(tomorrow) − HC(tonight)`: +0.47 €/kWh before a Rouge day,
-+0.03 before a Blanc, nothing before a Bleu. The bar is 0.10 €/kWh. The
-target is what tomorrow's peak hours (06:00-22:00) will ask beyond the sun,
-hour by hour — the ceiling while the clim is not learned yet. An unknown
-colour, an unread SoC or any alarm gives `auto`.
+**The battery's power is put back into the meter — always, switch or not.**
+The ESS pins the grid to its setpoint: the surplus it stores never shows, and
+a draw it covers looks like a quiet meter. With the MultiPlus's AC input and
+output powers set, their difference (measured; the DC power through the
+learned efficiencies otherwise) is taken off:
+
+* the house total (`grid + PV` contains a charging battery), so the
+  dishwasher's step and the learned house profile stay the house's;
+* the grid the armed washer waits on;
+* the grid the router smooths — by priority, below.
+
+Unread, the router takes the meter as it is (a pinned grid starts nothing)
+and the residual is suspended, as for any metered load.
+
+**Priorities.** Machines first, as before. Then:
+
+| When | Order | The router's grid |
+|---|---|---|
+| usual | water heater → pool pump → battery | meter − battery power: stored surplus is surplus to route; the battery takes what the loads leave. Direct use loses nothing, a round trip loses 14 % |
+| peak hours of a day *known* Rouge | battery → pool pump (the heater is locked) | the charge stays hidden; only what a full battery cannot take shows |
+
+In both, a discharge counts as a draw: no load is kept running on the
+battery because the meter looks quiet — except the heater's day cycle, on
+purpose:
+
+**Hot water by day, done by 17:00** (`logic/day_heat.py`, with the switch on).
+The evening's hot water comes before the night's reserve.
+
+1. *Sun alone if it is coming.* While the panels track the forecast (20 min
+   at ≥ 70 % of the bias-corrected curve, swinging ≤ 40 %) and the curve shows
+   an hour from which the surplus carries the heater for the whole cycle and
+   ends by 17:00, nothing starts: the battery stores. A full battery (at its
+   ceiling) has nothing to store and is not made to wait.
+2. *Sun and battery otherwise.* As soon as `usable battery + Σ(sun − house)`
+   over the run covers the heat × 1.1, the heater starts and the battery makes
+   up the difference; past the two-hour hold the cycle finishes on the battery
+   (down to 0.3 kWh, the tank done, or 17:00). The heat is
+   `1.6 + 0.07 × (target − middle)` kWh — the upper edge of 101 cycles,
+   Sept-Dec 2026 — at the heater's draw, two hours at least.
+3. *Not too late.* A cycle that cannot end by 17:00 does not start, on the
+   battery or on a measured surplus (which then goes to the battery) — unless
+   the battery is full. The night's checkpoints remain the fallback.
+
+Never on a Rouge or unread day (the peak-hour lock stands), never while a
+machine still has to heat (its draw is not in the sum), never below 3 °C of
+need. No energy is *reserved* for the heater by raising the GX's minimum SoC:
+that would make the house draw from the grid while the panels produce, the
+one thing the setpoint rule forbids, and what the house took from the battery
+it did not buy.
+
+**The grid setpoint** (`Settings/CGwacs/AcPowerSetPoint`). Never draw while
+the panels produce, nor on the peak hours of a Rouge (or unread) day, nor
+during a day heat: −50 W. The rest of the time: +30 W, so the battery is not
+exported by night. The ESS swings ±70 W around it. "Producing" is ≥ 100 W
+held 10 min, until < 50 W held 30 min. Writes go to the GX's flash: only when
+the value read differs, 30 min apart, 12 a day at most, never beyond ±100 W.
+The relaxed value is written back when the switch goes off, the integration
+unloads or Home Assistant stops; after a crash, what stays is at most 100 W.
+
+**The charge slot** — one scheduled-charge slot of the GX, 22:00 for 8 h, to
+a SoC. Armed from 21:00 on a night the plan wants charged, kept through that
+night even once the target is reached (it is what holds the charge until the
+peak), disarmed by day whoever armed it. If Home Assistant dies the GX stops
+at the SoC or at 06:00 by itself — and repeats it the next night, which costs
+off-peak energy and nothing else. Two orders use it, never mixed:
+
+* `grid_charge` — **the eve of a Rouge day.** A kWh bought tonight off-peak
+  and given back tomorrow on peak is worth
+  `round trip × HP(tomorrow) − HC(tonight)`: +0.47 €/kWh before a Rouge day,
+  +0.03 before a Blanc, nothing before a Bleu. The bar is 0.10 €/kWh. The
+  target is what tomorrow's peak hours (06:00-22:00) will ask beyond the sun —
+  the ceiling while the clim is not learned or the forecast is missing.
+* `balance_charge` — **a full charge for the cells.** No 100 % for 14 days
+  (option; 0 = never; counted from the first day watched): the ceiling is
+  100 %, on the sun by day, and what is missing is finished in the next
+  off-peak window, any colour. Never on peak hours: the slot does not reach
+  them.
+
+**The ceiling** (95 % by default) is the pilot's: where it calls the battery
+full and stops asking for charge. It is 100 % on a Rouge day and its eve —
+emptied within hours of sunset — and while a full charge is due. The ESS
+itself charges on any surplus no load takes, whatever the ceiling.
+
+An unknown colour, an unread SoC or any alarm gives `auto`, the relaxed
+setpoint and no battery-assisted heat.
 
 **The clim is learned on its own meter**, by 2 °C of outdoor temperature,
 heating and cooling apart, night and day apart: in winter the night belongs to
 heating (966 W of a 1.1 kW house on 2 Dec 2026), and a plan that ignores it
 promises energy the bedrooms will need.
 
-Each change of plan fires `appliance_watch_batterie` (`type`, `soc_cible`,
-`gain_estime_eur`, `raison`) — enough for a phone notification until the
-pilot drives the GX's scheduled charge itself.
+Each change of plan, and each command sent, fires `appliance_watch_batterie`
+(`type`, `raison`, …).
 
 ### Dishwasher stages
 

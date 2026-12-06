@@ -24,9 +24,13 @@ from homeassistant.helpers import selector
 from .const import (
     CONF_BATT_AC_IN,
     CONF_BATT_AC_OUT,
+    CONF_BATT_AC_POWER_IN,
+    CONF_BATT_AC_POWER_OUT,
     CONF_BATT_ALARMS,
+    CONF_BATT_BALANCE_DAYS,
     CONF_BATT_CAPACITY,
     CONF_BATT_CEILING,
+    CONF_BATT_CELLS,
     CONF_BATT_CONNECTED,
     CONF_BATT_DC_IN,
     CONF_BATT_DC_OUT,
@@ -40,6 +44,13 @@ from .const import (
     CONF_DISHWASHER_NOMINAL,
     CONF_DRYER_NOMINAL,
     CONF_DRYER_OFF_DELAY,
+    CONF_ESS_RELAXED_W,
+    CONF_ESS_SETPOINT,
+    CONF_ESS_SLOT_DURATION,
+    CONF_ESS_SLOT_ENABLED,
+    CONF_ESS_SLOT_SOC,
+    CONF_ESS_SLOT_START,
+    CONF_ESS_STRICT_W,
     CONF_FORECAST_NEXT_HOUR,
     CONF_FORECAST_NOW,
     CONF_FORECAST_PEAK,
@@ -86,7 +97,8 @@ from .const import (
     entry_value,
 )
 from .forecast_source import FORECAST_DOMAINS
-from .logic.battery import BatterySpec
+from .logic.battery import DEFAULT_BALANCE_DAYS, BatterySpec
+from .logic.battery_control import SETPOINT_BOUND_W, SetpointConfig
 from .logic.detector import DryerConfig, PlateauConfig
 from .logic.indicator import DEFAULT_MIN_PV_W
 from .logic.loads.pool import Thresholds as PoolThresholds
@@ -109,6 +121,8 @@ TEMPERATURE = selector.EntitySelector(selector.EntitySelectorConfig(
     domain="sensor", device_class="temperature"))
 ENERGY = selector.EntitySelector(selector.EntitySelectorConfig(
     domain="sensor", device_class="energy"))
+ENERGIES = selector.EntitySelector(selector.EntitySelectorConfig(
+    domain="sensor", device_class="energy", multiple=True))
 # Its remaining-time and total-time siblings are found on the same device.
 WASHER_STATUS = selector.EntitySelector(selector.EntitySelectorConfig(
     domain="sensor", integration="lg_thinq", device_class="enum"))
@@ -119,9 +133,15 @@ BATTERY_ENTITIES: tuple[tuple[str, selector.EntitySelector], ...] = (
     (CONF_BATT_SOC, selector.EntitySelector(selector.EntitySelectorConfig(
         domain="sensor", device_class="battery"))),
     (CONF_BATT_POWER, selector.EntitySelector(POWER_SENSOR)),
+    (CONF_BATT_AC_POWER_IN, selector.EntitySelector(POWER_SENSOR)),
+    (CONF_BATT_AC_POWER_OUT, selector.EntitySelector(POWER_SENSOR)),
     (CONF_BATT_DC_IN, ENERGY), (CONF_BATT_DC_OUT, ENERGY),
-    (CONF_BATT_AC_IN, ENERGY), (CONF_BATT_AC_OUT, ENERGY),
+    (CONF_BATT_AC_IN, ENERGIES), (CONF_BATT_AC_OUT, ENERGIES),
     (CONF_BATT_CONNECTED, BINARY),
+    (CONF_ESS_SETPOINT, NUMBER),
+    (CONF_ESS_SLOT_ENABLED, SWITCH), (CONF_ESS_SLOT_SOC, NUMBER),
+    (CONF_ESS_SLOT_START, selector.EntitySelector(selector.EntitySelectorConfig(domain="time"))),
+    (CONF_ESS_SLOT_DURATION, NUMBER),
     (CONF_CLIM_POWER, selector.EntitySelector(POWER_SENSOR)),
     (CONF_CLIM_MODE, selector.EntitySelector(selector.EntitySelectorConfig(domain="climate"))),
 )
@@ -272,12 +292,13 @@ class ApplianceWatchOptionsFlow(OptionsFlow):
 
     async def async_step_batterie(self, user_input: dict[str, Any] | None = None
                                   ) -> ConfigFlowResult:
-        """The home battery and the clim: read and learned, never driven."""
+        """The home battery and the clim; the ESS levers stay unused until
+        « Pilotage batterie » is switched on."""
         if user_input is not None:
             return self.async_create_entry(data={**self._appliances, **user_input})
 
         entry = self.config_entry
-        spec = BatterySpec()
+        spec, setpoint = BatterySpec(), SetpointConfig()
         schema: dict[Any, Any] = {}
         for key, chooser in BATTERY_ENTITIES:
             schema.update(_optional_entity(entry, key, chooser))
@@ -289,4 +310,14 @@ class ApplianceWatchOptionsFlow(OptionsFlow):
             entry, CONF_BATT_FLOOR, spec.floor_pct))] = _number(0, 50, 5, "%")
         schema[vol.Required(CONF_BATT_CEILING, default=entry_value(
             entry, CONF_BATT_CEILING, spec.ceiling_pct))] = _number(50, 100, 5, "%")
+        schema[vol.Optional(CONF_BATT_CELLS, default=entry_value(
+            entry, CONF_BATT_CELLS, []))] = OPTIONAL
+        schema[vol.Required(CONF_BATT_BALANCE_DAYS, default=entry_value(
+            entry, CONF_BATT_BALANCE_DAYS, DEFAULT_BALANCE_DAYS))] = _number(0, 90, 1, "d")
+        schema[vol.Required(CONF_ESS_STRICT_W, default=entry_value(
+            entry, CONF_ESS_STRICT_W, setpoint.strict_w))] = _number(
+                -SETPOINT_BOUND_W, 0, 10, "W")
+        schema[vol.Required(CONF_ESS_RELAXED_W, default=entry_value(
+            entry, CONF_ESS_RELAXED_W, setpoint.relaxed_w))] = _number(
+                0, SETPOINT_BOUND_W, 10, "W")
         return self.async_show_form(step_id="batterie", data_schema=vol.Schema(schema))

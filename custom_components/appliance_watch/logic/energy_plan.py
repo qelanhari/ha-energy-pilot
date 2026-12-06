@@ -11,7 +11,8 @@ need beyond the sun: house profile and clim, hour by hour, 06:00-22:00.
 
 The night belongs to today's colour: the Tempo day runs 06:00 to 06:00.
 
-0.17 only advises; nothing here touches the battery.
+Nothing here touches the battery: `battery_control` turns the order into
+the GX's charge slot, and only while « Pilotage batterie » is on.
 """
 
 from __future__ import annotations
@@ -20,14 +21,19 @@ import math
 from dataclasses import dataclass
 from datetime import date, datetime, time, timedelta, tzinfo
 
-from .battery import BatterySpec, Efficiency
+from .battery import FULL_PCT, FULL_SEEN_PCT, BatterySpec, Efficiency, effective_spec
 from .cost import TEMPO_PRICE
 from .solar_curve import Sky
-from .tempo import normalise
+from .tempo import is_rouge, normalise
 
 AUTO = "auto"
 GRID_CHARGE = "grid_charge"
-MODES: tuple[str, ...] = (AUTO, GRID_CHARGE)
+# A full charge for the cells' sake, finished off-peak when the sun did not:
+# not an economic order, and never mixed with one.
+BALANCE_CHARGE = "balance_charge"
+MODES: tuple[str, ...] = (AUTO, GRID_CHARGE, BALANCE_CHARGE)
+# The orders the GX's off-peak charge slot serves.
+CHARGE_MODES: frozenset[str] = frozenset({GRID_CHARGE, BALANCE_CHARGE})
 PEAK_START, PEAK_END = time(6), time(22)
 SOC_STEP: float = 5.0           # the GX's min-SoC and schedule step
 
@@ -40,7 +46,8 @@ class PlanInputs:
     today: str | None                 # Tempo colour of the day under way
     tomorrow: str | None
     clim_day_w: float | None          # the clim's expected mean draw tomorrow
-    sky: Sky
+    sky: Sky | None                  # None: no forecast, the ceiling is aimed at
+    balance_due: bool = False         # no full charge for too long
 
 
 @dataclass(frozen=True)
@@ -93,17 +100,29 @@ def plan(i: PlanInputs, spec: BatterySpec, eff: Efficiency,
     if not i.healthy or soc is None:
         return BatteryOrder(AUTO, "batterie indisponible ou en alarme")
     gain = gain_per_kwh(i.today, i.tomorrow, eff)
+    if gain is not None and gain >= thr.min_gain_eur_kwh:
+        # The eve of a Rouge day aims as high as 100 %: emptied by the evening.
+        eve = effective_spec(spec, rouge=is_rouge(i.tomorrow), balancing=False)
+        order = _grid_charge(i, soc, eve, eff, gain)
+        if order.mode == GRID_CHARGE or not i.balance_due:
+            return order
+    if i.balance_due and soc < FULL_SEEN_PCT:
+        return BatteryOrder(BALANCE_CHARGE, "équilibrage : charge complète due, "
+                            "finie en heures creuses si le soleil n'a pas suffi", FULL_PCT)
     if gain is None:
         return BatteryOrder(AUTO, "couleur Tempo de demain inconnue")
     if gain < thr.min_gain_eur_kwh:
         return BatteryOrder(AUTO, f"charge réseau non rentable ({gain:+.2f} €/kWh)")
-    return _grid_charge(i, soc, spec, eff, gain)
+    return order
 
 
 def _grid_charge(i: PlanInputs, soc: float, spec: BatterySpec, eff: Efficiency,
                  gain: float) -> BatteryOrder:
     tomorrow = (i.now - timedelta(hours=6)).date() + timedelta(days=1)
-    if i.clim_day_w is None:
+    if i.sky is None:
+        target = target_soc(spec.capacity_kwh, spec, eff)
+        why = "pas de prévision solaire : plafond"
+    elif i.clim_day_w is None:
         target = target_soc(spec.capacity_kwh, spec, eff)
         why = "clim non apprise : plafond"
     else:

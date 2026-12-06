@@ -102,14 +102,28 @@ fixes into `logic/loads/` by three-way merge against the commit last ported
 
 ## Battery and clim
 
-`logic/battery.py` (usable energy, health, learned efficiencies),
-`logic/climate_model.py`, `logic/night_need.py`, `logic/energy_plan.py`;
-`battery_manager.py` is the Home Assistant side, run after the router (it
-reads the router's `sky`). It **drives nothing yet**: the plan is published as
-a sensor and an `appliance_watch_batterie` event. An unknown Tempo colour, an
-unread SoC or any alarm not read as `no_alarm` gives `auto`, never a charge.
-Persisted in `{DOMAIN}.{entry_id}.batterie`: efficiencies with their counter
-anchors, and the clim model — not the hour being watched.
+`logic/battery.py` (usable energy, health, learned efficiencies, ceiling of
+the day, balancing clock), `logic/climate_model.py`, `logic/night_need.py`,
+`logic/energy_plan.py` (the night's order), `logic/battery_control.py` (grid
+setpoint, charge slot, the meter behind a battery), `logic/day_heat.py` (the
+heater's day cycle on sun + battery); `battery_manager.py` is the Home
+Assistant side: `observe()` before the router, `process()` after it.
 
-`sensor.load` is grid + PV: once the battery charges, it shows in it. The
-residual must subtract the battery's AC power before the battery goes online.
+It writes only while « Pilotage batterie » is on, and only two things: the
+GX's grid setpoint and one scheduled-charge slot. Both must stay safe if
+Home Assistant dies — a bounded setpoint, a slot the GX ends by itself. Do
+not add a lever that needs Home Assistant to undo it (force charge, min SoC).
+An unknown Tempo colour, an unread SoC or any alarm not read as `no_alarm`
+gives `auto`, the relaxed setpoint and no assisted heat.
+
+Every write to the GX is a write to its flash: read first, write on
+difference, through `WriteBudget`.
+
+`sensor.load` is grid + PV: the battery's AC power is taken off the residual
+and off the router's grid (`router_grid_w`). With an external current sensor
+the MultiPlus's "AC input power" is the *grid* and "AC output" the house: the
+battery is input − output, neither alone (verified 4 Dec 2026: in 50 W, out
+1 932 W, DC −2 017 W). The GX's DC counters fall back to 0 on reconnection.
+
+The need constants in `day_heat.py` (kWh per °C) are measurements like the
+detector's: 101 heater cycles, Sept-Dec 2026.

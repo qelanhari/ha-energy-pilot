@@ -35,6 +35,22 @@ class Readings:
         except ValueError:
             return None
 
+    def total(self, key: str) -> float | None:
+        """One entity or several, summed; None if none or any is unread."""
+        setting = entry_value(self.entry, key)
+        entities = [setting] if isinstance(setting, str) else list(setting or [])
+        values = [self._number_of(entity) for entity in entities if entity]
+        if not values or any(value is None for value in values):
+            return None
+        return sum(values)  # type: ignore[arg-type]
+
+    def _number_of(self, entity_id: str | None) -> float | None:
+        state = self._state(entity_id)
+        try:
+            return float(state.state) if state is not None else None
+        except ValueError:
+            return None
+
     def watts(self, key: str) -> float | None:
         state = self._state(self.entity(key))
         try:

@@ -103,27 +103,43 @@
       },
       "batterie": {
         "title": "Batterie et clim",
-        "description": "La batterie (Victron) et la clim sont lues et apprises, jamais pilotées : le pilote dit ce qui est utilisable, ce que la nuit demandera, et s'il vaut la peine de charger sur le réseau la veille d'un jour Rouge. Sans l'état de charge, la batterie est ignorée ; sans le compteur de la clim, la clim.",
+        "description": "La batterie (Victron) et la clim sont lues et apprises. Les leviers ESS (consigne réseau, créneau de charge) ne servent que si l'interrupteur « Pilotage » de l'appareil Batterie est allumé ; il est éteint par défaut. Sans l'état de charge, la batterie est ignorée ; sans le compteur de la clim, la clim.",
         "data": {
           "battery_soc_entity": "Batterie : état de charge",
           "battery_power_entity": "Batterie : puissance DC (positive en charge)",
           "battery_dc_charged_entity": "Batterie : énergie chargée (DC, GX)",
           "battery_dc_discharged_entity": "Batterie : énergie déchargée (DC, GX)",
-          "battery_ac_charged_entity": "MultiPlus : énergie AC entrée vers l'onduleur",
-          "battery_ac_discharged_entity": "MultiPlus : énergie de l'onduleur vers AC entrée",
+          "battery_ac_charged_entity": "MultiPlus : énergies AC entrant dans l'onduleur",
+          "battery_ac_discharged_entity": "MultiPlus : énergies AC sortant de l'onduleur",
           "battery_connected_entity": "MultiPlus : connecté",
           "battery_alarm_entities": "Alarmes (MultiPlus, BMS)",
           "battery_capacity_kwh": "Batterie : capacité",
           "battery_floor_pct": "Batterie : plancher d'état de charge",
           "battery_ceiling_pct": "Batterie : plafond d'état de charge",
           "clim_power_entity": "Clim : puissance",
-          "clim_mode_entity": "Clim : mode de la maison (chauffage / froid / arrêt)"
+          "clim_mode_entity": "Clim : mode de la maison (chauffage / froid / arrêt)",
+          "battery_ac_input_power_entity": "MultiPlus : puissance AC entrée",
+          "battery_ac_output_power_entity": "MultiPlus : puissance AC sortie",
+          "battery_cell_entities": "Batterie : tensions des cellules",
+          "battery_balance_days": "Charge complète (équilibrage) : au plus tous les",
+          "ess_setpoint_entity": "ESS : consigne réseau",
+          "ess_setpoint_strict_w": "Consigne « aucun soutirage » (soleil, heures pleines Rouge)",
+          "ess_setpoint_relaxed_w": "Consigne au repos (le reste du temps)",
+          "ess_slot_enabled_entity": "ESS : créneau de charge — activé",
+          "ess_slot_soc_entity": "ESS : créneau de charge — état de charge visé",
+          "ess_slot_start_entity": "ESS : créneau de charge — début",
+          "ess_slot_duration_entity": "ESS : créneau de charge — durée"
         },
         "data_description": {
-          "battery_ac_charged_entity": "Avec les compteurs DC, apprend les rendements de charge et de décharge. Sans eux, 94 % et 92 % sont supposés.",
+          "battery_ac_charged_entity": "Un ou plusieurs compteurs, additionnés (depuis AC entrée et depuis AC sortie). Avec les compteurs DC, apprend les rendements. Sans eux, 94 % et 92 % sont supposés.",
           "battery_alarm_entities": "Une alarme autre que « no_alarm », ou illisible, rend la batterie indisponible pour tout plan.",
           "battery_floor_pct": "En dessous, l'énergie n'est pas comptée comme utilisable.",
-          "clim_power_entity": "L'hiver, la nuit appartient au chauffage : sa consommation est apprise par température extérieure."
+          "clim_power_entity": "L'hiver, la nuit appartient au chauffage : sa consommation est apprise par température extérieure.",
+          "battery_ac_input_power_entity": "Entrée moins sortie = puissance du MultiPlus, mesurée : elle est retirée du compteur que lisent le routeur et la détection du lave-vaisselle. Sans ces deux capteurs, la puissance DC la remplace.",
+          "battery_ceiling_pct": "Plafond du pilote, pas de l'ESS. Porté à 100 % les jours Rouge, la veille, et quand une charge complète est due.",
+          "battery_balance_days": "Sans 100 % depuis ce délai : plafond à 100 %, au soleil d'abord, fini en heures creuses sinon. 0 : jamais.",
+          "ess_setpoint_entity": "Settings/CGwacs/AcPowerSetPoint du GX. Jamais écrite au-delà de ±100 W, ni plus de 12 fois par jour.",
+          "ess_slot_enabled_entity": "Un créneau de charge programmée du GX, réservé au pilote : armé la veille d'un jour Rouge ou pour finir un équilibrage, 22:00-06:00, désarmé le jour."
         }
       }
     }
@@ -271,7 +287,8 @@
         "name": "Plan de la nuit",
         "state": {
           "auto": "Autonome",
-          "grid_charge": "Charge réseau en heures creuses"
+          "grid_charge": "Charge réseau en heures creuses",
+          "balance_charge": "Charge complète en heures creuses (équilibrage)"
         }
       },
       "rendement_batterie": {
@@ -290,6 +307,9 @@
       },
       "voyant": {
         "name": "Voyant"
+      },
+      "pilotage_batterie": {
+        "name": "Pilotage"
       }
     },
     "select": {

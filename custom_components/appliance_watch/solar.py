@@ -156,7 +156,8 @@ class WasherSolarStart:
 
     async def process(self, now: datetime, *, washer_running: bool | None,
                       status: str | None, total: timedelta | None,
-                      yield_w: float = 0.0, curve: Curve | None = None,
+                      yield_w: float = 0.0, battery_w: float | None = None,
+                      curve: Curve | None = None,
                       bias: float = 1.0,
                       house_w: tuple[float, ...] = DEFAULT_HOUSE_W) -> None:
         """Feed the grid reading, decide, and wake or start if it is time.
@@ -164,6 +165,8 @@ class WasherSolarStart:
         ``yield_w`` is what the pool pump would give back by dropping to v1:
         surplus the washer outranks it for. ``house_w`` is the house's learned
         draw by hour, taken off the curve when the best hour is looked for.
+        ``battery_w`` is what the battery takes (> 0) or gives: machines come
+        before it, so the washer sees the meter without the battery.
         """
         if not self.configured:
             return
@@ -171,7 +174,7 @@ class WasherSolarStart:
         now = dt_util.as_local(now)
         grid = self._watts(CONF_GRID)
         if grid is not None:
-            self._starter.feed_grid(now, grid - yield_w)
+            self._starter.feed_grid(now, grid - yield_w - (battery_w or 0.0))
         pv = self._watts(CONF_SOLAR)
         if pv is not None:
             self._starter.feed_pv(now, pv)

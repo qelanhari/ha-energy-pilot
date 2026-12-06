@@ -11,6 +11,7 @@ import pytest  # noqa: E402
 from logic.battery import BatterySpec, Efficiency  # noqa: E402
 from logic.energy_plan import (  # noqa: E402
     AUTO,
+    BALANCE_CHARGE,
     GRID_CHARGE,
     PlanInputs,
     gain_per_kwh,
@@ -95,11 +96,41 @@ def test_already_enough_does_nothing():
     assert plan(_inputs(soc_pct=95.0), SPEC, EFF).mode == AUTO
 
 
-def test_an_unlearned_clim_aims_at_the_ceiling():
-    assert plan(_inputs(clim_day_w=None), SPEC, EFF).soc_pct == 95.0
+def test_an_unlearned_clim_aims_at_the_ceiling_which_is_full_before_rouge():
+    assert plan(_inputs(clim_day_w=None), SPEC, EFF).soc_pct == 100.0
+
+
+def test_without_a_forecast_the_eve_of_rouge_still_charges_to_the_ceiling():
+    order = plan(_inputs(sky=None), SPEC, EFF)
+    assert (order.mode, order.soc_pct) == (GRID_CHARGE, 100.0)
+
+
+def test_before_rouge_95_percent_is_not_enough():
+    assert plan(_inputs(soc_pct=95.0, clim_day_w=None), SPEC, EFF).mode == GRID_CHARGE
+
+
+def test_a_due_balancing_is_finished_off_peak_whatever_the_colour():
+    order = plan(_inputs(tomorrow="Bleu", balance_due=True), SPEC, EFF)
+    assert (order.mode, order.soc_pct) == (BALANCE_CHARGE, 100.0)
+
+
+def test_a_balancing_is_not_an_economic_order():
+    assert plan(_inputs(tomorrow="Bleu", balance_due=True), SPEC, EFF).gain_eur is None
+
+
+def test_the_eve_of_rouge_keeps_its_own_order_when_a_balancing_is_due():
+    assert plan(_inputs(balance_due=True), SPEC, EFF).mode == GRID_CHARGE
+
+
+def test_a_balancing_is_not_asked_of_a_battery_in_alarm():
+    assert plan(_inputs(tomorrow="Bleu", balance_due=True, healthy=False), SPEC, EFF).mode == AUTO
+
+
+def test_a_full_battery_has_no_balancing_left():
+    assert plan(_inputs(tomorrow="Bleu", balance_due=True, soc_pct=100.0), SPEC, EFF).mode == AUTO
 
 
 def test_the_gain_is_counted_on_what_is_charged():
     order = plan(_inputs(clim_day_w=None), SPEC, EFF)
-    kwh = (95 - 30) / 100 * 16 / 0.93
+    kwh = (100 - 30) / 100 * 16 / 0.93
     assert order.gain_eur == pytest.approx(kwh * gain_per_kwh("Bleu", "Rouge", EFF), abs=0.01)

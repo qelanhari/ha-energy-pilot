@@ -13,6 +13,7 @@ from datetime import datetime, timedelta
 from typing import Any
 
 from homeassistant.config_entries import ConfigEntry
+from homeassistant.const import EVENT_HOMEASSISTANT_STOP
 from homeassistant.core import Event, HomeAssistant, callback
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.event import (
@@ -205,6 +206,8 @@ class ApplianceCoordinator(DataUpdateCoordinator[dict[str, WatcherState]]):
                    self._washer_entities.total,
                    # Arming is worth an immediate look, not the next tick.
                    self._washer_entities.remote]
+        self._unsubscribe.append(
+            self.hass.bus.async_listen_once(EVENT_HOMEASSISTANT_STOP, self._on_stop))
         watched = [entity for entity in sources if entity]
         self._unsubscribe.append(
             async_track_state_change_event(self.hass, watched, self._on_reading))
@@ -212,7 +215,12 @@ class ApplianceCoordinator(DataUpdateCoordinator[dict[str, WatcherState]]):
             async_track_time_interval(self.hass, self._on_tick,
                                       timedelta(seconds=TICK_SECONDS)))
 
+    async def _on_stop(self, _event: Event) -> None:
+        """Home Assistant stops: the ESS gets its relaxed setpoint back."""
+        await self.battery.async_release()
+
     async def async_teardown(self) -> None:
+        await self.battery.async_release()
         self.indicator.teardown()
         while self._unsubscribe:
             self._unsubscribe.pop()()
@@ -315,7 +323,13 @@ class ApplianceCoordinator(DataUpdateCoordinator[dict[str, WatcherState]]):
                     for entity in required]
         measured += [Reading(entity, self._read(entity), required=False)
                      for entity in self._measured_entities(required=False)]
-        return residual_watts(total, measured)
+        house = residual_watts(total, measured)
+        if house is None or not self.battery.measures_power:
+            return house
+        # The total is grid + PV: a charging battery is in it, a discharging
+        # one hides a draw from it. Unread, as any measured load: no answer.
+        battery = self.battery.view.ac_w
+        return None if battery is None else house - battery
 
     @callback
     def _on_reading(self, event: Event[EventStateChangedData]) -> None:
@@ -331,6 +345,8 @@ class ApplianceCoordinator(DataUpdateCoordinator[dict[str, WatcherState]]):
         self.async_set_updated_data(self.states)
 
     async def _process(self, now: datetime, *, tick: bool = False) -> None:
+        # First: the residual and the router both need the battery's power.
+        battery = self.battery.observe(now)
         transitions = self._dishwasher_events(now, tick)
         # The washer first: whether it runs is what the dryer is judged by.
         reading = self._washer_reading()
@@ -344,12 +360,14 @@ class ApplianceCoordinator(DataUpdateCoordinator[dict[str, WatcherState]]):
                                  status=reading.status,
                                  total=reading.total,
                                  yield_w=self.router.pool_yield_w,
+                                 battery_w=battery.ac_w,
                                  curve=self.forecast.curve,
                                  bias=self.router.memory.sky.bias,
                                  house_w=tuple(self.router.memory.sky.house_w))
         await self.router.process(now, self._running_appliances(now),
                                   unidentified_w=self._unidentified_w(),
-                                  metered_house=bool(entry_value(self.entry, CONF_TOTAL)))
+                                  metered_house=bool(entry_value(self.entry, CONF_TOTAL)),
+                                  battery=battery)
         # After the router: it reads the sky the battery's night is weighed on.
         await self.battery.process(now)
 

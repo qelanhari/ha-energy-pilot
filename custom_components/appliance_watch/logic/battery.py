@@ -15,6 +15,7 @@ window: a ratio is taken only once a few kWh have flowed.
 from __future__ import annotations
 
 from dataclasses import dataclass, replace
+from datetime import date
 from typing import Any
 
 # YP07 16S: 16 cells × 3.2 V × 314 Ah.
@@ -29,6 +30,14 @@ DEFAULT_DISCHARGE_EFF: float = 0.92
 LEARN_MIN_KWH: float = 2.0
 EFF_BOUNDS: tuple[float, float] = (0.70, 1.0)
 EFF_ALPHA: float = 0.2
+# Rouge days, and the night before: the peak hours empty the battery within
+# hours of sunset, so the top of the cells is not dwelt in.
+FULL_PCT: float = 100.0
+# A full charge now and then: the BMS balances the cells near the top, and
+# LFP's flat curve lets the SoC drift without that landmark.
+DEFAULT_BALANCE_DAYS: float = 14.0
+# The GX reads 100 at the end of absorption; a rounding below still counts.
+FULL_SEEN_PCT: float = 99.5
 # Alarm sensors read this when all is well.
 NO_ALARM = "no_alarm"
 
@@ -65,6 +74,38 @@ class Health:
 def healthy(health: Health) -> bool:
     """Connected, and every alarm read and quiet. Anything unread is not health."""
     return health.connected is True and all(a == NO_ALARM for a in health.alarms)
+
+
+def balance_due(last_full: date | None, today: date, days: float) -> bool:
+    """No full charge seen for ``days``; never due when ``days`` is 0, nor
+    before the battery has been watched that long (``BatteryMemory.since``)."""
+    if days <= 0 or last_full is None:
+        return False
+    return (today - last_full).days >= days
+
+
+def effective_spec(spec: BatterySpec, *, rouge: bool, balancing: bool) -> BatterySpec:
+    """The ceiling of the day: 100 % on Rouge or when a full charge is due.
+
+    The ceiling is the pilot's own — where it stops asking for charge and
+    calls the battery full. The ESS itself charges on any surplus no load
+    takes, whatever this says.
+    """
+    if rouge or balancing:
+        return replace(spec, ceiling_pct=FULL_PCT)
+    return spec
+
+
+def is_full(soc_pct: float | None, spec: BatterySpec) -> bool:
+    """At its ceiling: nothing more to store. Unread is not full."""
+    return soc_pct is not None and soc_pct >= min(spec.ceiling_pct, FULL_SEEN_PCT)
+
+
+def cell_spread_mv(volts: list[float | None]) -> float | None:
+    """Highest cell less lowest, in mV; None unless every cell was read."""
+    if not volts or any(v is None for v in volts):
+        return None
+    return round((max(volts) - min(volts)) * 1000, 1)  # type: ignore[type-var,operator]
 
 
 def usable_kwh(soc_pct: float | None, spec: BatterySpec, eff: Efficiency) -> float | None:
@@ -116,6 +157,24 @@ class BatteryMemory:
     anchor: Counters | None = None
     charge_samples: int = 0
     discharge_samples: int = 0
+    # The last day the SoC was seen at 100 %.
+    last_full: date | None = None
+    # The first day the battery was watched: the clock starts there, so that
+    # a new install does not call for a full charge on its first night.
+    watched_from: date | None = None
+
+    @property
+    def since(self) -> date | None:
+        """What the balancing clock counts from."""
+        return self.last_full or self.watched_from
+
+    def saw(self, soc_pct: float | None, today: date) -> None:
+        if soc_pct is None:
+            return
+        if self.watched_from is None:
+            self.watched_from = today
+        if soc_pct >= FULL_SEEN_PCT:
+            self.last_full = today
 
     def feed(self, now: Counters | None) -> None:
         """Take a reading of the four counters; learn once enough has flowed."""
@@ -167,6 +226,8 @@ def memory_as_dict(memory: BatteryMemory) -> dict[str, Any]:
         "discharge_samples": memory.discharge_samples,
         "anchor": None if anchor is None else [anchor.dc_in, anchor.dc_out,
                                                anchor.ac_in, anchor.ac_out],
+        "last_full": memory.last_full.isoformat() if memory.last_full else None,
+        "watched_from": memory.watched_from.isoformat() if memory.watched_from else None,
     }
 
 
@@ -181,6 +242,8 @@ def memory_from_dict(data: dict[str, Any] | None) -> BatteryMemory:
             anchor=Counters(*anchor) if anchor else None,
             charge_samples=int(data.get("charge_samples", 0)),
             discharge_samples=int(data.get("discharge_samples", 0)),
+            last_full=date.fromisoformat(full) if (full := data.get("last_full")) else None,
+            watched_from=date.fromisoformat(seen) if (seen := data.get("watched_from")) else None,
         )
     except (KeyError, TypeError, ValueError):
         return BatteryMemory()

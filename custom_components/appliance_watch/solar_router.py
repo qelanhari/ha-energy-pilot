@@ -54,6 +54,7 @@ from .const import (
     entry_value,
 )
 from .forecast_source import SolarForecastSource
+from .logic.battery_control import BatteryView, router_grid_w
 from .logic.loads import pool as pool_load
 from .logic.loads import water_heater as water_load
 from .logic.pattern import expected_kwh_for_day
@@ -214,12 +215,18 @@ class SolarRouter:
 
     async def process(self, now: datetime, running: list[RunningAppliance], *,
                       unidentified_w: float | None = None,
-                      metered_house: bool = False) -> None:
+                      metered_house: bool = False,
+                      battery: BatteryView | None = None) -> None:
         """Read, decide, and act if piloting. Skipped without a grid reading.
 
         ``unidentified_w`` is the house's draw less every load a meter or a
         detector names; ``metered_house`` says it can be computed at all, so
         that a None is a missing reading, not a missing setting.
+
+        ``battery`` puts the battery's power back into the meter: the ESS
+        pins the grid to its setpoint, hiding the surplus it stores and the
+        draw it covers. Unread, the meter is taken as it is: a pinned grid
+        starts nothing.
         """
         if not self.configured:
             return
@@ -230,11 +237,17 @@ class SolarRouter:
             # the old brains ping-ponged: hold everything until they return.
             return
         local = dt_util.as_local(now)
-        smoothed = self.memory.feed_grid(now, grid)
+        battery = battery or BatteryView()
+        # The meter without the battery, whoever comes first: the house's
+        # own draw. (The heater's energy is booked on the real meter: what
+        # the battery gave it was not bought.)
+        bare = grid - (battery.ac_w or 0.0)
+        smoothed = self.memory.feed_grid(
+            now, router_grid_w(grid, battery.ac_w, first=battery.first))
         self.memory.feed_pv(now, self._watts(CONF_SOLAR))
         curve = await self.forecast.refresh(now)
         house = (unidentified_w if metered_house
-                 else self._house_without_loads(grid, int(speed)))
+                 else self._house_without_loads(bare, int(speed)))
         self.memory.sky.feed(local, pv_w=self._watts(CONF_SOLAR), house_w=house, curve=curve)
         self.sky = self.memory.sky.sky(curve) if curve else None
         pump_speed = pool_load._safe_speed(int(speed))
@@ -248,7 +261,8 @@ class SolarRouter:
         self._observe(now, water, pool)
         self.snapshot = Snapshot(water=water, pool=pool, pool_powered=powered)
         self.allocation = route(smoothed, water, self.water_thresholds(),
-                                pool, self.pool_thresholds(), running)
+                                pool, self.pool_thresholds(), running,
+                                heat=battery.day_heat, sky=self.sky)
         self.memory.pool.season = self.allocation.pool.season
         # The skim request is spent once read, granted or not.
         self.memory.pool.skim_requested = False

@@ -1,4 +1,5 @@
-"""The « Batterie » device: what it holds, what the night needs, the plan.
+"""The « Batterie » device: what it holds, what the night needs, the plan,
+and the switch that lets the pilot drive the ESS.
 
 Every entity here is a view on :class:`battery_manager.BatteryManager`; none
 holds state of its own. The battery's exist only with its SoC configured,
@@ -18,6 +19,7 @@ from homeassistant.components.sensor import (
     SensorEntityDescription,
     SensorStateClass,
 )
+from homeassistant.components.switch import SwitchEntity
 from homeassistant.const import PERCENTAGE, EntityCategory, UnitOfEnergy, UnitOfPower
 
 from .battery_manager import BatteryManager
@@ -55,6 +57,10 @@ def _usable_attributes(b: BatteryManager) -> dict[str, Any]:
         "plafond_pct": spec.ceiling_pct,
         "puissance_ac_w": _round(b.power_w, 0),
         "batterie_saine": b.healthy,
+        "derniere_charge_complete": (b.memory.last_full.isoformat()
+                                     if b.memory.last_full else None),
+        "charge_complete_due": b.balance_due,
+        "ecart_cellules_mv": b.cell_spread_mv,
     }
 
 
@@ -72,11 +78,17 @@ def _need_attributes(b: BatteryManager) -> dict[str, Any]:
 
 
 def _plan_attributes(b: BatteryManager) -> dict[str, Any]:
-    order = b.order
-    if order is None:
-        return {}
-    return {"raison": order.reason, "soc_cible_pct": order.soc_pct,
-            "gain_estime_eur": order.gain_eur, "pilotage": False}
+    order, setpoint, heat = b.order, b.setpoint, b.view.day_heat
+    return {
+        "raison": order.reason if order else None,
+        "soc_cible_pct": order.soc_pct if order else None,
+        "gain_estime_eur": order.gain_eur if order else None,
+        "pilotage": b.driving,
+        "consigne_reseau_w": setpoint.watts if setpoint else None,
+        "raison_consigne": setpoint.reason if setpoint else None,
+        "priorite": "batterie" if b.view.first else "appareils",
+        "soleil_stable": heat.sun_steady if heat else None,
+    }
 
 
 def _efficiency_attributes(b: BatteryManager) -> dict[str, Any]:
@@ -155,6 +167,36 @@ class HealthyBinarySensor(BatteryEntity, BinarySensorEntity):
     @property
     def is_on(self) -> bool:
         return self.battery.healthy
+
+
+class BatteryDrivingSwitch(BatteryEntity, SwitchEntity):
+    """Off by default: the plan and the setpoint are shown, nothing is written.
+
+    On, the pilot moves the GX's grid setpoint and its charge slot, and lets
+    the water heater count on the battery by day. Off again, the setpoint
+    goes back to its relaxed value and the slot is disarmed.
+    """
+
+    _attr_icon = "mdi:home-battery"
+
+    def __init__(self, coordinator: ApplianceCoordinator) -> None:
+        super().__init__(coordinator, "pilotage_batterie")
+
+    @property
+    def is_on(self) -> bool:
+        return self.battery.driving
+
+    async def async_turn_on(self, **kwargs: Any) -> None:
+        await self.battery.async_set_driving(True)
+        self.async_write_ha_state()
+
+    async def async_turn_off(self, **kwargs: Any) -> None:
+        await self.battery.async_set_driving(False)
+        self.async_write_ha_state()
+
+
+def battery_switches(coordinator: ApplianceCoordinator) -> list[SwitchEntity]:
+    return [BatteryDrivingSwitch(coordinator)] if coordinator.battery.can_drive else []
 
 
 def battery_sensors(coordinator: ApplianceCoordinator) -> list[SensorEntity]:
