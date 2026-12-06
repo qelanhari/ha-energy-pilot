@@ -366,10 +366,10 @@ default; the switch exists once an ESS lever is set).
 
 | Entity | Use |
 |---|---|
-| `sensor.batterie_energie_utilisable` | AC kWh above the floor (20 % by default), after the inverter's losses. Attributes: `derniere_charge_complete`, `charge_complete_due`, `ecart_cellules_mv` |
+| `sensor.batterie_energie_utilisable` | AC kWh above the floor (20 % by default), after the inverter's losses. Attributes: `derniere_charge_complete`, `charge_complete_due`, `ecart_cellules_mv`, `ecart_cellules_haut_de_charge_mv` |
 | `sensor.batterie_place_disponible` | AC kWh it takes to reach the ceiling of the day |
 | `sensor.batterie_besoin_nuit` | kWh the house will ask for, from when the forecast stops covering it until it covers it again: learned house profile + clim |
-| `sensor.batterie_plan_batterie` | `auto`, `grid_charge` or `balance_charge`, with `raison`, `soc_cible_pct`, `gain_estime_eur`, `pilotage`, `consigne_reseau_w`, `raison_consigne`, `priorite` |
+| `sensor.batterie_plan_batterie` | `auto`, `grid_charge` or `balance_charge`, with `raison`, `soc_cible_pct`, `gain_estime_eur`, `debut_charge`, `pilotage`, `consigne_reseau_w`, `raison_consigne`, `priorite` |
 | `sensor.batterie_rendement_batterie` | round trip, learned from the GX's DC counters against the MultiPlus's AC ones (94 % × 92 % until then) |
 | `sensor.batterie_clim_nuit` | the clim's expected mean draw tonight; attributes list every learned bin |
 | `binary_sensor.batterie_batterie_saine` | connected, and every alarm read as `no_alarm` |
@@ -394,7 +394,7 @@ and the residual is suspended, as for any metered load.
 | When | Order | The router's grid |
 |---|---|---|
 | usual | water heater → pool pump → battery | meter − battery power: stored surplus is surplus to route; the battery takes what the loads leave. Direct use loses nothing, a round trip loses 14 % |
-| peak hours of a day *known* Rouge | battery → pool pump (the heater is locked) | the charge stays hidden; only what a full battery cannot take shows |
+| peak hours of a day *known* Rouge | battery → pool pump (the heater: see Rouge below) | the charge stays hidden; only what a full battery cannot take shows |
 
 In both, a discharge counts as a draw: no load is kept running on the
 battery because the meter looks quiet — except the heater's day cycle, on
@@ -418,9 +418,24 @@ The evening's hot water comes before the night's reserve.
    battery or on a measured surplus (which then goes to the battery) — unless
    the battery is full. The night's checkpoints remain the fallback.
 
-Never on a Rouge or unread day (the peak-hour lock stands), never while a
-machine still has to heat (its draw is not in the sum), never below 3 °C of
-need. No energy is *reserved* for the heater by raising the GX's minimum SoC:
+Never on an unread day, never while a machine still has to heat (its draw is
+not in the sum), never below 3 °C of need.
+
+**On a Rouge day** the heat must not make the house buy a peak hour, now or
+tonight. It starts (still to end by 17:00) only if:
+
+* the sun alone carries it — steady, on the curve for every hour of the run,
+  and measured now (what the meter exports plus what the battery is taking
+  ≥ heater + 200 W); or
+* sun and battery carry it **and** the battery still lasts until 22:00:
+  hour by hour from what it holds above the floor, the sky less the house
+  profile, the clim and the heater; a surplus stored again counts at the
+  learned round trip and up to what the battery can hold, every draw × 1.1.
+
+Otherwise nothing by day: the eve's off-peak fill remains the plan. A cycle
+past its hold goes on under the same test.
+
+No energy is *reserved* for the heater by raising the GX's minimum SoC:
 that would make the house draw from the grid while the panels produce, the
 one thing the setpoint rule forbids, and what the house took from the battery
 it did not buy.
@@ -434,12 +449,18 @@ the value read differs, 30 min apart, 12 a day at most, never beyond ±100 W.
 The relaxed value is written back when the switch goes off, the integration
 unloads or Home Assistant stops; after a crash, what stays is at most 100 W.
 
-**The charge slot** — one scheduled-charge slot of the GX, 22:00 for 8 h, to
-a SoC. Armed from 21:00 on a night the plan wants charged, kept through that
-night even once the target is reached (it is what holds the charge until the
-peak), disarmed by day whoever armed it. If Home Assistant dies the GX stops
-at the SoC or at 06:00 by itself — and repeats it the next night, which costs
-off-peak energy and nothing else. Two orders use it, never mixed:
+**The charge slot** — one scheduled-charge slot of the GX, to a SoC, ending
+at **05:55** and starting **as late as that allows**: the energy missing, at
+3 kW below 95 % and 1 kW above (the BMS tapers; conservative, not learned
+yet — set the option to the GX's charge limit if it is lower), × 1.15,
++ 15 min, never before 22:00. The SoC still moves until then, so the pilot
+arms the slot when that moment comes rather than writing a start in advance.
+Once armed it is kept through the night even with the target reached (it is
+what holds the charge until the peak), and disarmed by day whoever armed it.
+If Home Assistant dies after arming, the GX stops at the SoC or at 05:55 by
+itself — and repeats it the next night, which costs off-peak energy and
+nothing else; if it dies before, that night is not charged. The slot runs on
+the **GX's clock**: check its time zone. Two orders use it, never mixed:
 
 * `grid_charge` — **the eve of a Rouge day.** A kWh bought tonight off-peak
   and given back tomorrow on peak is worth
@@ -447,11 +468,16 @@ off-peak energy and nothing else. Two orders use it, never mixed:
   +0.03 before a Blanc, nothing before a Bleu. The bar is 0.10 €/kWh. The
   target is what tomorrow's peak hours (06:00-22:00) will ask beyond the sun —
   the ceiling while the clim is not learned or the forecast is missing.
-* `balance_charge` — **a full charge for the cells.** No 100 % for 14 days
-  (option; 0 = never; counted from the first day watched): the ceiling is
-  100 %, on the sun by day, and what is missing is finished in the next
-  off-peak window, any colour. Never on peak hours: the slot does not reach
-  them.
+* `balance_charge` — **a full charge when the cells ask for it.** Not on a
+  fixed rhythm: when the spread between cells (max − min), read above 95 %
+  where LFP cells show it, passes **30 mV** — they sit at 13 mV at rest
+  (6 Dec 2026), and the BMS only balances near the top; at most once a week,
+  so that a spread it cannot close does not charge every night. Failing that,
+  after **30 days** without 100 % (option; 0 = never on the calendar), for the
+  SoC's sake: a coulomb counter with no landmark drifts. A Rouge day's 100 %
+  counts. The ceiling is then 100 %: on the sun by day, and what is missing is
+  finished in the next off-peak window, any colour. Never on peak hours: the
+  slot does not reach them.
 
 **The ceiling** (95 % by default) is the pilot's: where it calls the battery
 full and stops asking for charge. It is 100 % on a Rouge day and its eve —

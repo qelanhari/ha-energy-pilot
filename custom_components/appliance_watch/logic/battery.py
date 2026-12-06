@@ -35,7 +35,17 @@ EFF_ALPHA: float = 0.2
 FULL_PCT: float = 100.0
 # A full charge now and then: the BMS balances the cells near the top, and
 # LFP's flat curve lets the SoC drift without that landmark.
-DEFAULT_BALANCE_DAYS: float = 14.0
+# Asked for by the cells, not the calendar: when their spread, read near the
+# top where LFP cells show it, passes BALANCE_SPREAD_MV (13 mV at rest on
+# 6 Dec 2026; the BMS only balances near the top). The days are the fallback,
+# for the SoC's sake: a coulomb counter with no landmark drifts.
+DEFAULT_BALANCE_DAYS: float = 30.0
+BALANCE_SPREAD_MV: float = 30.0
+# Where the spread is read: high enough to mean something, below full, where
+# the cells part for a moment whatever their balance.
+SPREAD_FROM_PCT: float = 95.0
+# A spread the BMS cannot close must not call a full charge every night.
+SPREAD_MIN_GAP_DAYS: int = 7
 # The GX reads 100 at the end of absorption; a rounding below still counts.
 FULL_SEEN_PCT: float = 99.5
 # Alarm sensors read this when all is well.
@@ -76,12 +86,18 @@ def healthy(health: Health) -> bool:
     return health.connected is True and all(a == NO_ALARM for a in health.alarms)
 
 
-def balance_due(last_full: date | None, today: date, days: float) -> bool:
-    """No full charge seen for ``days``; never due when ``days`` is 0, nor
-    before the battery has been watched that long (``BatteryMemory.since``)."""
-    if days <= 0 or last_full is None:
+def balance_due(since: date | None, today: date, days: float,
+                top_spread_mv: float | None = None) -> bool:
+    """A full charge is due: the cells ask for it, or none was seen for
+    ``days`` (0: the calendar never asks). ``since`` is the last full charge,
+    or the first day watched; unknown, nothing is due."""
+    if since is None:
         return False
-    return (today - last_full).days >= days
+    elapsed = (today - since).days
+    if (top_spread_mv is not None and top_spread_mv > BALANCE_SPREAD_MV
+            and elapsed >= SPREAD_MIN_GAP_DAYS):
+        return True
+    return days > 0 and elapsed >= days
 
 
 def effective_spec(spec: BatterySpec, *, rouge: bool, balancing: bool) -> BatterySpec:
@@ -162,19 +178,25 @@ class BatteryMemory:
     # The first day the battery was watched: the clock starts there, so that
     # a new install does not call for a full charge on its first night.
     watched_from: date | None = None
+    # The cells' spread the last time the SoC was near the top, since then.
+    top_spread_mv: float | None = None
 
     @property
     def since(self) -> date | None:
         """What the balancing clock counts from."""
         return self.last_full or self.watched_from
 
-    def saw(self, soc_pct: float | None, today: date) -> None:
+    def saw(self, soc_pct: float | None, today: date,
+            spread_mv: float | None = None) -> None:
+        """A full charge closes the question; near the top, the spread is kept."""
         if soc_pct is None:
             return
         if self.watched_from is None:
             self.watched_from = today
         if soc_pct >= FULL_SEEN_PCT:
-            self.last_full = today
+            self.last_full, self.top_spread_mv = today, None
+        elif soc_pct >= SPREAD_FROM_PCT and spread_mv is not None:
+            self.top_spread_mv = spread_mv
 
     def feed(self, now: Counters | None) -> None:
         """Take a reading of the four counters; learn once enough has flowed."""
@@ -228,6 +250,7 @@ def memory_as_dict(memory: BatteryMemory) -> dict[str, Any]:
                                                anchor.ac_in, anchor.ac_out],
         "last_full": memory.last_full.isoformat() if memory.last_full else None,
         "watched_from": memory.watched_from.isoformat() if memory.watched_from else None,
+        "top_spread_mv": memory.top_spread_mv,
     }
 
 
@@ -244,6 +267,7 @@ def memory_from_dict(data: dict[str, Any] | None) -> BatteryMemory:
             discharge_samples=int(data.get("discharge_samples", 0)),
             last_full=date.fromisoformat(full) if (full := data.get("last_full")) else None,
             watched_from=date.fromisoformat(seen) if (seen := data.get("watched_from")) else None,
+            top_spread_mv=data.get("top_spread_mv"),
         )
     except (KeyError, TypeError, ValueError):
         return BatteryMemory()

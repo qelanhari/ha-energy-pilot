@@ -136,15 +136,39 @@ def test_the_ceiling_is_full_on_rouge_and_when_a_balancing_is_due():
     assert effective_spec(spec, rouge=False, balancing=True).ceiling_pct == 100.0
 
 
-def test_a_full_charge_is_due_after_its_interval_and_never_at_zero():
+def test_a_full_charge_is_due_on_the_calendar_only_as_a_fallback():
+    from datetime import date
+
+    from logic.battery import balance_due
+    today = date(2026, 12, 31)
+    assert balance_due(date(2026, 12, 1), today, 30) is True
+    assert balance_due(date(2026, 12, 2), today, 30) is False
+    assert balance_due(date(2026, 1, 1), today, 0) is False
+    assert balance_due(None, today, 30) is False
+
+
+def test_the_cells_ask_for_it_when_they_part_near_the_top():
     from datetime import date
 
     from logic.battery import balance_due
     today = date(2026, 12, 20)
-    assert balance_due(date(2026, 12, 6), today, 14) is True
-    assert balance_due(date(2026, 12, 7), today, 14) is False
-    assert balance_due(date(2026, 1, 1), today, 0) is False
-    assert balance_due(None, today, 14) is False
+    assert balance_due(date(2026, 12, 10), today, 30, top_spread_mv=45.0) is True
+    assert balance_due(date(2026, 12, 10), today, 30, top_spread_mv=30.0) is False
+    assert balance_due(date(2026, 12, 10), today, 0, top_spread_mv=45.0) is True
+    # A spread the BMS cannot close does not call a charge every night.
+    assert balance_due(date(2026, 12, 15), today, 30, top_spread_mv=45.0) is False
+
+
+def test_the_spread_is_kept_only_near_the_top_and_cleared_by_a_full_charge():
+    from datetime import date
+    memory = BatteryMemory()
+    memory.saw(60.0, date(2026, 12, 6), 80.0)
+    assert memory.top_spread_mv is None
+    memory.saw(96.0, date(2026, 12, 6), 42.0)
+    assert memory.top_spread_mv == 42.0
+    assert memory_from_dict(memory_as_dict(memory)).top_spread_mv == 42.0
+    memory.saw(100.0, date(2026, 12, 7), 120.0)
+    assert (memory.top_spread_mv, memory.last_full) == (None, date(2026, 12, 7))
 
 
 def test_the_balancing_clock_starts_when_the_battery_is_first_watched():

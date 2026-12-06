@@ -121,14 +121,15 @@
           "battery_ac_input_power_entity": "MultiPlus: AC input power",
           "battery_ac_output_power_entity": "MultiPlus: AC output power",
           "battery_cell_entities": "Battery: cell voltages",
-          "battery_balance_days": "Full charge (balancing): at most every",
+          "battery_balance_days": "Full charge: at the latest every",
           "ess_setpoint_entity": "ESS: grid setpoint",
           "ess_setpoint_strict_w": "\"No grid draw\" setpoint (sun, Rouge peak hours)",
           "ess_setpoint_relaxed_w": "Relaxed setpoint (the rest of the time)",
           "ess_slot_enabled_entity": "ESS: charge slot — enabled",
           "ess_slot_soc_entity": "ESS: charge slot — target state of charge",
           "ess_slot_start_entity": "ESS: charge slot — start",
-          "ess_slot_duration_entity": "ESS: charge slot — duration"
+          "ess_slot_duration_entity": "ESS: charge slot — duration",
+          "ess_charge_power_w": "ESS: charge power to count on"
         },
         "data_description": {
           "battery_ac_charged_entity": "One or several counters, summed (from AC in and from AC out). With the DC counters, learns the efficiencies. Without them, 94 % and 92 % are assumed.",
@@ -137,9 +138,10 @@
           "clim_power_entity": "In winter the night belongs to heating: its draw is learned by outdoor temperature.",
           "battery_ac_input_power_entity": "Input minus output is the MultiPlus's own power, measured: it is taken off the meter the router and the dishwasher detection read. Without both sensors, the DC power stands in.",
           "battery_ceiling_pct": "The pilot's ceiling, not the ESS's. Raised to 100 % on Rouge days, their eve, and when a full charge is due.",
-          "battery_balance_days": "No 100 % for this long: ceiling at 100 %, on the sun first, finished off-peak otherwise. 0: never.",
+          "battery_balance_days": "A full charge is asked for when the cells' spread, read above 95 %, passes 30 mV — or, failing that, with no 100 % for this long (0: never on the calendar alone). On the sun first, finished off-peak otherwise.",
           "ess_setpoint_entity": "The GX's Settings/CGwacs/AcPowerSetPoint. Never written beyond ±100 W, nor more than 12 times a day.",
-          "ess_slot_enabled_entity": "One scheduled-charge slot of the GX, reserved for the pilot: armed on the eve of a Rouge day or to finish a balancing, 22:00-06:00, disarmed by day."
+          "ess_slot_enabled_entity": "One scheduled-charge slot of the GX, reserved for the pilot: armed on the eve of a Rouge day or to finish a balancing, as late as ends at 05:55, disarmed by day. Start, duration and SoC are required with it.",
+          "ess_charge_power_w": "The night charge starts as late as possible to end at 05:55; set the GX's charge power limit here if it is below 3,000 W."
         }
       }
     }

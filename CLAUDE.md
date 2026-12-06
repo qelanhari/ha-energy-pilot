@@ -111,7 +111,8 @@ Assistant side: `observe()` before the router, `process()` after it.
 
 It writes only while « Pilotage batterie » is on, and only two things: the
 GX's grid setpoint and one scheduled-charge slot. Both must stay safe if
-Home Assistant dies — a bounded setpoint, a slot the GX ends by itself. Do
+Home Assistant dies — a bounded setpoint, a slot the GX ends by itself (armed at its latest
+start, so a death before that skips the night). Do
 not add a lever that needs Home Assistant to undo it (force charge, min SoC).
 An unknown Tempo colour, an unread SoC or any alarm not read as `no_alarm`
 gives `auto`, the relaxed setpoint and no assisted heat.

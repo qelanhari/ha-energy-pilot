@@ -121,14 +121,15 @@
           "battery_ac_input_power_entity": "MultiPlus : puissance AC entrée",
           "battery_ac_output_power_entity": "MultiPlus : puissance AC sortie",
           "battery_cell_entities": "Batterie : tensions des cellules",
-          "battery_balance_days": "Charge complète (équilibrage) : au plus tous les",
+          "battery_balance_days": "Charge complète : au plus tard tous les",
           "ess_setpoint_entity": "ESS : consigne réseau",
           "ess_setpoint_strict_w": "Consigne « aucun soutirage » (soleil, heures pleines Rouge)",
           "ess_setpoint_relaxed_w": "Consigne au repos (le reste du temps)",
           "ess_slot_enabled_entity": "ESS : créneau de charge — activé",
           "ess_slot_soc_entity": "ESS : créneau de charge — état de charge visé",
           "ess_slot_start_entity": "ESS : créneau de charge — début",
-          "ess_slot_duration_entity": "ESS : créneau de charge — durée"
+          "ess_slot_duration_entity": "ESS : créneau de charge — durée",
+          "ess_charge_power_w": "ESS : puissance de charge sur laquelle compter"
         },
         "data_description": {
           "battery_ac_charged_entity": "Un ou plusieurs compteurs, additionnés (depuis AC entrée et depuis AC sortie). Avec les compteurs DC, apprend les rendements. Sans eux, 94 % et 92 % sont supposés.",
@@ -137,9 +138,10 @@
           "clim_power_entity": "L'hiver, la nuit appartient au chauffage : sa consommation est apprise par température extérieure.",
           "battery_ac_input_power_entity": "Entrée moins sortie = puissance du MultiPlus, mesurée : elle est retirée du compteur que lisent le routeur et la détection du lave-vaisselle. Sans ces deux capteurs, la puissance DC la remplace.",
           "battery_ceiling_pct": "Plafond du pilote, pas de l'ESS. Porté à 100 % les jours Rouge, la veille, et quand une charge complète est due.",
-          "battery_balance_days": "Sans 100 % depuis ce délai : plafond à 100 %, au soleil d'abord, fini en heures creuses sinon. 0 : jamais.",
+          "battery_balance_days": "Une charge complète est demandée quand l'écart entre cellules, lu au-dessus de 95 %, dépasse 30 mV — ou, faute de mieux, sans 100 % depuis ce délai (0 : jamais sur le seul calendrier). Au soleil d'abord, finie en heures creuses sinon.",
           "ess_setpoint_entity": "Settings/CGwacs/AcPowerSetPoint du GX. Jamais écrite au-delà de ±100 W, ni plus de 12 fois par jour.",
-          "ess_slot_enabled_entity": "Un créneau de charge programmée du GX, réservé au pilote : armé la veille d'un jour Rouge ou pour finir un équilibrage, 22:00-06:00, désarmé le jour."
+          "ess_slot_enabled_entity": "Un créneau de charge programmée du GX, réservé au pilote : armé la veille d'un jour Rouge ou pour finir un équilibrage, le plus tard possible pour finir à 05:55, désarmé le jour. Début, durée et SoC sont requis avec lui.",
+          "ess_charge_power_w": "La charge de nuit commence aussi tard que possible pour finir à 05:55 ; mettre la limite de charge du GX si elle est plus basse que 3 000 W."
         }
       }
     }

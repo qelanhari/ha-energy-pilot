@@ -112,7 +112,7 @@ CONF_BATT_AC_POWER_IN: Final = "battery_ac_input_power_entity"
 CONF_BATT_AC_POWER_OUT: Final = "battery_ac_output_power_entity"
 # Cell voltages, for the spread shown next to the last full charge.
 CONF_BATT_CELLS: Final = "battery_cell_entities"
-# Days without a full charge before one is due (0: never).
+# Days without a full charge before one is due whatever the cells say (0: never).
 CONF_BATT_BALANCE_DAYS: Final = "battery_balance_days"
 # The ESS levers, used only while « Pilotage batterie » is on. The grid
 # setpoint (Settings/CGwacs/AcPowerSetPoint), and one scheduled-charge slot
@@ -120,6 +120,9 @@ CONF_BATT_BALANCE_DAYS: Final = "battery_balance_days"
 CONF_ESS_SETPOINT: Final = "ess_setpoint_entity"
 CONF_ESS_STRICT_W: Final = "ess_setpoint_strict_w"
 CONF_ESS_RELAXED_W: Final = "ess_setpoint_relaxed_w"
+# What the slot is trusted to charge at, below the taper near the top: the
+# GX's charge power limit if it is lower than the 3 kW assumed.
+CONF_ESS_CHARGE_W: Final = "ess_charge_power_w"
 CONF_ESS_SLOT_ENABLED: Final = "ess_slot_enabled_entity"
 CONF_ESS_SLOT_SOC: Final = "ess_slot_soc_entity"
 CONF_ESS_SLOT_START: Final = "ess_slot_start_entity"

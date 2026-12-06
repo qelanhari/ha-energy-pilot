@@ -44,6 +44,7 @@ from .const import (
     CONF_DISHWASHER_NOMINAL,
     CONF_DRYER_NOMINAL,
     CONF_DRYER_OFF_DELAY,
+    CONF_ESS_CHARGE_W,
     CONF_ESS_RELAXED_W,
     CONF_ESS_SETPOINT,
     CONF_ESS_SLOT_DURATION,
@@ -98,7 +99,7 @@ from .const import (
 )
 from .forecast_source import FORECAST_DOMAINS
 from .logic.battery import DEFAULT_BALANCE_DAYS, BatterySpec
-from .logic.battery_control import SETPOINT_BOUND_W, SetpointConfig
+from .logic.battery_control import SETPOINT_BOUND_W, ChargeRate, SetpointConfig
 from .logic.detector import DryerConfig, PlateauConfig
 from .logic.indicator import DEFAULT_MIN_PV_W
 from .logic.loads.pool import Thresholds as PoolThresholds
@@ -320,4 +321,6 @@ class ApplianceWatchOptionsFlow(OptionsFlow):
         schema[vol.Required(CONF_ESS_RELAXED_W, default=entry_value(
             entry, CONF_ESS_RELAXED_W, setpoint.relaxed_w))] = _number(
                 0, SETPOINT_BOUND_W, 10, "W")
+        schema[vol.Required(CONF_ESS_CHARGE_W, default=entry_value(
+            entry, CONF_ESS_CHARGE_W, ChargeRate().bulk_w))] = _number(500, 5000, 100, "W")
         return self.async_show_form(step_id="batterie", data_schema=vol.Schema(schema))

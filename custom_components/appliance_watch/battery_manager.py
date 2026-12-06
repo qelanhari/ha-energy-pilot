@@ -13,7 +13,7 @@ Two levers, both the GX's own, both safe if Home Assistant dies:
   ``battery_control``, put back to its relaxed value when the integration
   unloads or Home Assistant stops;
 * one scheduled-charge slot — the GX ends it by itself, at its SoC or at the
-  end of off-peak.
+  end (05:55).
 
 Off, nothing is written: the plan and the wanted setpoint are only shown.
 
@@ -25,6 +25,7 @@ being watched, nor the plan, nor the sun's steadiness: all rebuilt in minutes.
 from __future__ import annotations
 
 import logging
+from dataclasses import replace
 from datetime import datetime
 from typing import Any
 
@@ -53,6 +54,7 @@ from .const import (
     CONF_CLIM_MODE,
     CONF_CLIM_POWER,
     CONF_CONTACTOR,
+    CONF_ESS_CHARGE_W,
     CONF_ESS_RELAXED_W,
     CONF_ESS_SETPOINT,
     CONF_ESS_SLOT_DURATION,
@@ -85,22 +87,23 @@ from .logic.battery import (
     usable_kwh,
 )
 from .logic.battery_control import (
-    SLOT_MINUTES,
-    SLOT_START,
     BatteryView,
+    ChargeRate,
     Setpoint,
     SetpointConfig,
     SunWatch,
     WriteBudget,
     battery_first,
     bounded,
+    latest_start,
     needs_write,
+    slot_minutes,
     slot_wanted,
     wanted_setpoint,
 )
 from .logic.climate_model import ClimModel, mode_of, model_as_dict, model_from_dict
 from .logic.day_heat import DayHeat, SunSteadiness
-from .logic.energy_plan import BatteryOrder, PlanInputs, plan
+from .logic.energy_plan import CHARGE_MODES, BatteryOrder, PlanInputs, plan
 from .logic.night_need import NightNeed, night_need
 from .logic.tempo import is_rouge
 from .readings import Reader, Readings
@@ -180,7 +183,8 @@ class BatteryManager:
     @property
     def balance_due(self) -> bool:
         days = float(entry_value(self.entry, CONF_BATT_BALANCE_DAYS, DEFAULT_BALANCE_DAYS))
-        return balance_due(self.memory.since, dt_util.now().date(), days)
+        return balance_due(self.memory.since, dt_util.now().date(), days,
+                           self.memory.top_spread_mv)
 
     def spec(self) -> BatterySpec:
         """The battery with today's ceiling: 100 % on Rouge, its eve, or when
@@ -193,6 +197,18 @@ class BatteryManager:
         return SetpointConfig(
             strict_w=float(entry_value(self.entry, CONF_ESS_STRICT_W, base.strict_w)),
             relaxed_w=float(entry_value(self.entry, CONF_ESS_RELAXED_W, base.relaxed_w)))
+
+    def charge_rate(self) -> ChargeRate:
+        return ChargeRate(bulk_w=float(entry_value(
+            self.entry, CONF_ESS_CHARGE_W, ChargeRate().bulk_w)))
+
+    def charge_start(self, local: datetime) -> datetime | None:
+        """When tonight's charge must begin to end at 05:55; None without one."""
+        order, soc = self.order, self.soc_pct
+        if order is None or order.mode not in CHARGE_MODES or order.soc_pct is None or soc is None:
+            return None
+        return latest_start(local, soc, order.soc_pct, self.base_spec(), self.memory.eff,
+                            self.charge_rate())
 
     # --------------------------------------------------------- persistence
 
@@ -250,6 +266,12 @@ class BatteryManager:
             return None if ac_in is None or ac_out is None else ac_in - ac_out
         return ac_power_w(self._read.watts(CONF_BATT_POWER), self.memory.eff)
 
+    def _clim_day_w(self) -> float | None:
+        if not self.has_clim:
+            return None
+        return self.clim.expected_w(self._read.number(CONF_OUTDOOR_TEMP),
+                                    mode_of(self._read.text(CONF_CLIM_MODE)), night=False)
+
     def _pv_w(self) -> float | None:
         smooth = self.router.memory.pv_smooth_w
         return smooth if smooth is not None else self._read.watts(CONF_SOLAR)
@@ -271,7 +293,12 @@ class BatteryManager:
         self.steadiness.feed(local, pv, sky.pv_w(local) if sky else None)
         heat = DayHeat(usable_kwh=self.usable_kwh, full=is_full(self.soc_pct, self.spec()),
                        producing=producing, sun_steady=self.steadiness.steady,
-                       sun_ratio=self.steadiness.ratio)
+                       sun_ratio=self.steadiness.ratio,
+                       charging_w=max(self.power_w or 0.0, 0.0),
+                       capacity_kwh=usable_kwh(100.0, replace(self.base_spec(), ceiling_pct=100.0),
+                                               self.memory.eff),
+                       round_trip=self.memory.eff.round_trip,
+                       clim_w=self._clim_day_w() or 0.0)
         self.view = BatteryView(
             ac_w=self.power_w if self.measures_power else None,
             first=battery_first(local, self.router.tempo_today(), self._is_hc()),
@@ -304,7 +331,7 @@ class BatteryManager:
         self.soc_pct = self._read.number(CONF_BATT_SOC)
         self.power_w = self._ac_power()
         self.healthy = healthy(self._health())
-        self.memory.saw(self.soc_pct, local.date())
+        self.memory.saw(self.soc_pct, local.date(), self.cell_spread_mv)
         self.memory.feed(counters(self._read.number(CONF_BATT_DC_IN),
                                   self._read.number(CONF_BATT_DC_OUT),
                                   self._read.total(CONF_BATT_AC_IN),
@@ -367,32 +394,32 @@ class BatteryManager:
         entity = self._read.entity(CONF_ESS_SLOT_ENABLED)
         enabled = self._read.is_on(CONF_ESS_SLOT_ENABLED)
         order = self.order
-        wanted = slot_wanted(local, order.mode if order else None, enabled)
+        wanted = slot_wanted(local, order.mode if order else None, enabled,
+                             self.charge_start(local))
         if entity is None or wanted is None or wanted == enabled:
             return
         if not wanted:
             await self._call("switch", "turn_off", {"entity_id": entity},
                              "fin des heures creuses : créneau de charge désarmé")
             return
-        if order is None or order.soc_pct is None or not await self._prepare_slot(order):
+        if order is None or order.soc_pct is None or not await self._prepare_slot(local, order):
             return
         await self._call("switch", "turn_on", {"entity_id": entity}, order.reason)
 
-    async def _prepare_slot(self, order: BatteryOrder) -> bool:
-        """Start, duration and SoC of the slot, each written only if it
-        differs. Any refusal leaves the slot disarmed."""
+    async def _prepare_slot(self, local: datetime, order: BatteryOrder) -> bool:
+        """The slot from this minute to 05:55, to the order's SoC. Each value
+        is written only if it differs; any refusal leaves the slot disarmed."""
+        begins, minutes = f"{local:%H:%M}:00", slot_minutes(local)
         start = self._read.entity(CONF_ESS_SLOT_START)
-        if start and self._read.text(CONF_ESS_SLOT_START) != f"{SLOT_START:%H:%M:%S}":
-            if not await self._call("time", "set_value", {
-                    "entity_id": start, "time": f"{SLOT_START:%H:%M:%S}"}, order.reason):
-                return False
         duration = self._read.entity(CONF_ESS_SLOT_DURATION)
-        if duration and self._read.number(CONF_ESS_SLOT_DURATION) != SLOT_MINUTES:
-            if not await self._call("number", "set_value", {
-                    "entity_id": duration, "value": SLOT_MINUTES}, order.reason):
-                return False
         soc = self._read.entity(CONF_ESS_SLOT_SOC)
-        if soc is None:
+        if start is None or duration is None or soc is None:
+            return False
+        if self._read.text(CONF_ESS_SLOT_START) != begins and not await self._call(
+                "time", "set_value", {"entity_id": start, "time": begins}, order.reason):
+            return False
+        if self._read.number(CONF_ESS_SLOT_DURATION) != minutes and not await self._call(
+                "number", "set_value", {"entity_id": duration, "value": minutes}, order.reason):
             return False
         if self._read.number(CONF_ESS_SLOT_SOC) == order.soc_pct:
             return True

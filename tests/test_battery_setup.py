@@ -319,24 +319,26 @@ async def test_driving_survives_a_restart(hass, noon):
     assert battery_of(hass, entry).driving is True
 
 
-async def test_the_eve_of_rouge_arms_the_gx_slot_to_a_full_battery(hass, eve):
+async def test_the_eve_of_rouge_charges_as_late_as_ends_at_0555(hass, eve):
     await hass.config.async_set_time_zone("Europe/Paris")
     sunny_noon(hass, export_w=-800)
     hass.states.async_set("sun.sun", "below_horizon")
     hass.states.async_set(HC, "on")
     hass.states.async_set(NEXT, "Rouge")
-    battery_ok(hass, "30")
+    battery_ok(hass, "70")      # 4.28 + 0.86 kWh AC: 2 h 52 with margins → 03:03
     ess_as_found(hass)
     turn_on, _, set_value = await with_time(hass)
     entry = await setup_entry(hass, DRIVEN)
     await battery_of(hass, entry).async_set_driving(True)
-    await run(hass, eve, minutes=2)
 
-    assert written(set_value, SLOT_START) == ["22:00:00"]
-    assert written(set_value, SLOT_DURATION) == [480.0]
+    await run(hass, eve, minutes=4 * 60)        # 03:00
+    assert turn_on == [] and written(set_value, SLOT_START) == []
+    await run(hass, eve, minutes=10)            # 03:10
+    assert written(set_value, SLOT_START) == ["03:03:00"]
+    assert written(set_value, SLOT_DURATION) == [172.0]
     assert written(set_value, SLOT_SOC) == [100.0]
     assert [call.data["entity_id"] for call in turn_on] == [SLOT_ON]
-    # 23:00, Bleu off-peak, no sun: the setpoint stays where it was.
+    # Bleu off-peak, no sun: the setpoint stays where it was.
     assert written(set_value, SETPOINT) == []
 
 
@@ -346,15 +348,16 @@ async def test_the_armed_slot_is_kept_through_the_night_and_disarmed_at_the_peak
     hass.states.async_set("sun.sun", "below_horizon")
     hass.states.async_set(HC, "on")
     hass.states.async_set(NEXT, "Rouge")
-    battery_ok(hass, "30")
+    battery_ok(hass, "20")                      # a long charge: armed at once
     ess_as_found(hass)
     _, turn_off, _ = await with_time(hass)
     entry = await setup_entry(hass, DRIVEN)
     await battery_of(hass, entry).async_set_driving(True)
-    await run(hass, eve, minutes=2)
+    await run(hass, eve, minutes=62)            # 00:02
+    assert hass.states.get(SLOT_ON).state == "on"
 
     battery_ok(hass, "100")                     # charged: the plan says "enough"
-    await run(hass, eve, minutes=5 * 60)        # 04:02
+    await run(hass, eve, minutes=4 * 60)        # 04:02
     assert hass.states.get(SLOT_ON).state == "on"
     hass.states.async_set(HC, "off")
     await run(hass, eve, minutes=2 * 60)        # 06:02
@@ -366,12 +369,12 @@ async def test_a_slot_whose_soc_is_refused_is_not_armed(hass, eve):
     sunny_noon(hass, export_w=-800)
     hass.states.async_set(HC, "on")
     hass.states.async_set(NEXT, "Rouge")
-    battery_ok(hass, "30")
+    battery_ok(hass, "20")
     ess_as_found(hass)
     turn_on, _, _ = await with_time(hass)
     entry = await setup_entry(hass, DRIVEN | {CONF_ESS_SLOT_SOC: ""})
     await battery_of(hass, entry).async_set_driving(True)
-    await run(hass, eve, minutes=2)
+    await run(hass, eve, minutes=90)
     assert turn_on == []
 
 

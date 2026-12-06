@@ -22,6 +22,8 @@ from homeassistant.components.sensor import (
 from homeassistant.components.switch import SwitchEntity
 from homeassistant.const import PERCENTAGE, EntityCategory, UnitOfEnergy, UnitOfPower
 
+from homeassistant.util import dt as dt_util
+
 from .battery_manager import BatteryManager
 from .const import BATTERY
 from .coordinator import ApplianceCoordinator
@@ -61,6 +63,7 @@ def _usable_attributes(b: BatteryManager) -> dict[str, Any]:
                                      if b.memory.last_full else None),
         "charge_complete_due": b.balance_due,
         "ecart_cellules_mv": b.cell_spread_mv,
+        "ecart_cellules_haut_de_charge_mv": b.memory.top_spread_mv,
     }
 
 
@@ -83,6 +86,7 @@ def _plan_attributes(b: BatteryManager) -> dict[str, Any]:
         "raison": order.reason if order else None,
         "soc_cible_pct": order.soc_pct if order else None,
         "gain_estime_eur": order.gain_eur if order else None,
+        "debut_charge": start.isoformat() if (start := b.charge_start(dt_util.now())) else None,
         "pilotage": b.driving,
         "consigne_reseau_w": setpoint.watts if setpoint else None,
         "raison_consigne": setpoint.reason if setpoint else None,

@@ -13,11 +13,14 @@ below zero (`strict_w`), and the rest of the time a little above
 is a write to the GX's settings: the panels must hold their level before the
 rule follows them, two writes are kept apart, and a day has a quota.
 
-**The charge slot.** The GX's own scheduled charge, 22:00 for eight hours,
-to a SoC: armed on the evening of a night the plan wants charged, left alone
-through that night — charged, the battery must be *held* until the peak, and
-the slot is what holds it — and disarmed by day. If Home Assistant dies the
-GX ends the charge by itself, at its SoC or at 06:00.
+**The charge slot.** The GX's own scheduled charge, to a SoC, ending at
+05:55 — and starting as late as that allows: what is missing, at a
+conservative charge power, plus a margin. Armed at that moment (the SoC
+still moves until then, so the start is not written in advance), left alone
+through the rest of the night — charged, the battery must be *held* until
+the peak, and the slot is what holds it — and disarmed by day. If Home
+Assistant dies once it is armed, the GX ends the charge by itself, at its
+SoC or at 05:55; if it dies before, that night is not charged.
 
 **The meter the router reads.** The ESS pins the grid to the setpoint: what
 the battery absorbs is surplus the router cannot see, and what it gives back
@@ -29,6 +32,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from datetime import date, datetime, time, timedelta
 
+from .battery import BatterySpec, Efficiency
 from .day_heat import DayHeat
 from .energy_plan import CHARGE_MODES, PEAK_END, PEAK_START
 from .tempo import is_rouge, maybe_rouge
@@ -44,10 +48,52 @@ SETPOINT_BOUND_W: float = 100.0
 # The GX's setpoint moves by tens.
 SETPOINT_STEP_W: float = 10.0
 
-# The slot is armed from the hour before off-peak, and lives until the peak.
-ARM_FROM = time(21)
-SLOT_START = PEAK_END
-SLOT_MINUTES: float = 8 * 60.0
+# The slot lives in the off-peak night and ends just before the peak.
+SLOT_END = time(5, 55)
+
+
+@dataclass(frozen=True)
+class ChargeRate:
+    """How fast the slot is trusted to charge — on the slow side, so that
+    the target is reached. Not learned yet: no grid charge has been watched.
+
+    The MultiPlus-II 48/5000 charges at 70 A, ~3.6 kW; the BMS tapers an LFP
+    pack near the top, taken here from 95 %.
+    """
+
+    bulk_w: float = 3000.0
+    top_w: float = 1000.0
+    top_from_pct: float = 95.0
+    margin: float = 0.15
+    slack: timedelta = timedelta(minutes=15)
+
+
+def charge_time(soc_pct: float, target_pct: float, spec: BatterySpec, eff: Efficiency,
+                rate: ChargeRate = ChargeRate()) -> timedelta:
+    """Time the slot needs from ``soc_pct`` to ``target_pct``, margins in."""
+    def ac_kwh(low: float, high: float) -> float:
+        return max(0.0, high - low) / 100 * spec.capacity_kwh / eff.charge
+
+    knee = min(max(soc_pct, rate.top_from_pct), target_pct)
+    hours = (ac_kwh(soc_pct, min(target_pct, knee)) / (rate.bulk_w / 1000)
+             + ac_kwh(knee, target_pct) / (min(rate.top_w, rate.bulk_w) / 1000))
+    if hours <= 0:
+        return timedelta()
+    return timedelta(hours=hours * (1 + rate.margin)) + rate.slack
+
+
+def slot_end(now: datetime) -> datetime:
+    """The 05:55 this night ends at."""
+    end = now.replace(hour=SLOT_END.hour, minute=SLOT_END.minute, second=0, microsecond=0)
+    return end if now < end else end + timedelta(days=1)
+
+
+def latest_start(now: datetime, soc_pct: float, target_pct: float, spec: BatterySpec,
+                 eff: Efficiency, rate: ChargeRate = ChargeRate()) -> datetime:
+    """When the charge must begin to end at 05:55; never before off-peak."""
+    end = slot_end(now)
+    off_peak = (end - timedelta(days=1)).replace(hour=PEAK_END.hour, minute=0)
+    return max(end - charge_time(soc_pct, target_pct, spec, eff, rate), off_peak)
 
 
 @dataclass(frozen=True)
@@ -153,24 +199,30 @@ def needs_write(wanted: float, actual: float | None) -> bool:
     return actual is not None and abs(actual - wanted) >= SETPOINT_STEP_W / 2
 
 
-def in_slot_window(now: datetime) -> bool:
-    """From the hour before off-peak until the peak: the slot's own night."""
-    return now.time() >= ARM_FROM or now.time() < PEAK_START
-
-
-def slot_wanted(now: datetime, plan_mode: str | None, enabled: bool | None) -> bool | None:
+def slot_wanted(now: datetime, plan_mode: str | None, enabled: bool | None,
+                start: datetime | None = None) -> bool | None:
     """Whether the charge slot should be enabled; None to leave it alone.
 
-    By day it is off, whoever turned it on. On its night it is armed when the
-    plan asks, and an armed slot stays: once the target is reached the plan
-    says "enough", and disarming then would hand the charge back to the
-    off-peak hours it was bought in.
+    By day it is off, whoever turned it on. At night it is armed once the
+    plan asks *and* ``start`` (see ``latest_start``) has come, and an armed
+    slot stays: once the target is reached the plan says "enough", and
+    disarming then would hand the charge back to the off-peak hours it was
+    bought in.
     """
     if enabled is None:
         return None
-    if not in_slot_window(now):
+    if PEAK_START <= now.time() < PEAK_END:
         return False
-    return enabled or plan_mode in CHARGE_MODES
+    if enabled:
+        return True
+    return (plan_mode in CHARGE_MODES and start is not None
+            and start <= now)
+
+
+def slot_minutes(now: datetime) -> float:
+    """From this minute to 05:55: the duration the slot is given."""
+    start = now.replace(second=0, microsecond=0)
+    return max(1.0, (slot_end(now) - start).total_seconds() / 60)
 
 
 def battery_first(now: datetime, colour: str | None, is_hc: bool | None) -> bool:
@@ -209,16 +261,18 @@ class BatteryView:
 
 __all__ = [
     "BatteryView",
-    "ARM_FROM",
-    "SLOT_MINUTES",
-    "SLOT_START",
+    "ChargeRate",
+    "SLOT_END",
+    "charge_time",
+    "latest_start",
+    "slot_end",
+    "slot_minutes",
     "Setpoint",
     "SetpointConfig",
     "SunWatch",
     "WriteBudget",
     "battery_first",
     "bounded",
-    "in_slot_window",
     "is_peak",
     "needs_write",
     "router_grid_w",

@@ -29,9 +29,15 @@ No reserve is held in the battery for the heater (no min-SoC lever): the
 house drawing on it by day is the owner's first rule — no grid while the
 panels produce — and energy the house took is energy it did not buy.
 
-Never on a Rouge or unread day: the brain's peak-hour lock stands, a stored
-kWh is worth four times a heated one there. Never while a machine still has
-to heat: its draw is not in the sum.
+On a Rouge day the brain's peak-hour lock stands, and a day heat must never
+make the house buy a peak hour. It is allowed in two cases only: the sun
+alone carries it — steady, on the curve for the whole run, and measured now —
+or sun and battery carry it *and* what is left still covers the house until
+22:00 (`covers_the_peak`: hour by hour, house profile and clim, what is
+stored again counted at the round trip, every draw with the same 10 %).
+An unread colour is not Rouge known: nothing starts.
+
+Never while a machine still has to heat: its draw is not in the sum.
 """
 
 from __future__ import annotations
@@ -40,9 +46,11 @@ from collections import deque
 from dataclasses import dataclass, field
 from datetime import datetime, time, timedelta
 
+from .battery import DEFAULT_CHARGE_EFF, DEFAULT_DISCHARGE_EFF
+from .energy_plan import PEAK_END
 from .loads import water_heater as water_load
 from .solar_curve import POOL_BASELINE_W, Sky
-from .tempo import maybe_rouge
+from .tempo import is_rouge, maybe_rouge
 
 # The owner's deadline: the evening's hot water is ready, the battery kept
 # for the night.
@@ -116,6 +124,13 @@ class DayHeat:
     sun_steady: bool                  # and track the forecast
     sun_ratio: float | None = None    # production over forecast, lately
     deadline: time = DEADLINE
+    # For a Rouge day: what the battery takes now (AC, ≥ 0, hidden from the
+    # router's grid there), what it can hold above the floor, what a stored
+    # kWh gives back, and the clim's expected draw.
+    charging_w: float = 0.0
+    capacity_kwh: float | None = None
+    round_trip: float = DEFAULT_CHARGE_EFF * DEFAULT_DISCHARGE_EFF
+    clim_w: float = 0.0
 
 
 def need_kwh(middle_c: float | None, target_c: float) -> float | None:
@@ -191,7 +206,9 @@ def decide(i: water_load.Inputs, thr: water_load.Thresholds, brain: water_load.D
     if ctx is None or i.mode != water_load.MODE_AUTO or i.is_hc:
         return brain
     if maybe_rouge(i.tempo_color):
-        return brain
+        if not is_rouge(i.tempo_color) or sky is None:
+            return brain
+        return _rouge(i, thr, brain, ctx, sky, reserve_w)
     if i.signal_currently_on:
         return _keep_going(i, thr, brain, ctx)
     if brain.signal_switch_on:
@@ -252,7 +269,83 @@ def _keep_going(i: water_load.Inputs, thr: water_load.Thresholds,
         f"jusqu'à {ctx.deadline:%H:%M} au plus)", "heat_solar")
 
 
+# ------------------------------------------------------------------ Rouge
+
+
+def covers_the_peak(sky: Sky, now: datetime, run: timedelta, ctx: DayHeat,
+                    thr: water_load.Thresholds) -> bool:
+    """With the heater on for ``run``, does the battery last until 22:00?
+
+    Hour by hour from what it holds: the sky less the house and the clim,
+    less the heater while it runs. A surplus is stored at the round trip, up
+    to what the battery can hold; a draw is taken with the safety margin.
+    Below the floor at any hour is a peak hour bought: no.
+    """
+    if ctx.usable_kwh is None:
+        return False
+    level, scale, at = ctx.usable_kwh, _scale(ctx), now
+    end = now.replace(hour=PEAK_END.hour, minute=0, second=0, microsecond=0)
+    while at < end:
+        stop = min(at.replace(minute=0, second=0, microsecond=0) + timedelta(hours=1), end)
+        if at < now + run:
+            stop = min(stop, now + run)
+        watts = _net_w(sky, at, scale) - ctx.clim_w
+        if at < now + run:
+            watts -= thr.heater_nominal_w
+        kwh = watts * (stop - at).total_seconds() / 3600 / 1000
+        level += kwh * ctx.round_trip if kwh > 0 else kwh * SAFETY
+        if ctx.capacity_kwh is not None:
+            level = min(level, ctx.capacity_kwh)
+        if level < 0:
+            return False
+        at = stop
+    return True
+
+
+def _sun_alone_now(i: water_load.Inputs, thr: water_load.Thresholds, ctx: DayHeat,
+                   sky: Sky, run: timedelta) -> bool:
+    """100 % solar: steady, on the curve for the whole run, and measured —
+    what the meter exports plus what the battery is taking."""
+    hour = i.now.replace(minute=0, second=0, microsecond=0)
+    surplus = ctx.charging_w - i.grid_smooth_w
+    return (ctx.sun_steady and _carries(sky, hour, run, thr, _scale(ctx))
+            and surplus >= thr.heater_nominal_w + thr.surplus_safety_margin_w)
+
+
+def _rouge(i: water_load.Inputs, thr: water_load.Thresholds, brain: water_load.Decision,
+           ctx: DayHeat, sky: Sky, reserve_w: float) -> water_load.Decision:
+    """A Rouge day: heat only if no peak hour is bought for it, now or tonight."""
+    need = need_kwh(i.tank_middle_c, thr.target_top_c)
+    if brain.signal_switch_on or need is None or ctx.usable_kwh is None:
+        return brain
+    run, deadline = run_time(need, thr), _deadline(i.now, ctx.deadline)
+    if i.signal_currently_on:
+        left = min(run, max(deadline - i.now, timedelta()))
+        heating = i.heater_power_w >= thr.heater_idle_threshold_w
+        if heating and left > timedelta() and covers_the_peak(sky, i.now, left, ctx, thr):
+            return water_load.Decision(
+                True, i.boost_currently_on,
+                "Rouge · la chauffe se termine, la soirée reste couverte", "heat_solar")
+        return brain
+    if not ctx.producing:
+        return brain
+    if i.now + run > deadline:
+        return _wait(f"Rouge · plus le temps de chauffer avant {ctx.deadline:%H:%M}")
+    if reserve_w > 0:
+        return _wait("Rouge · une machine doit encore chauffer")
+    if _sun_alone_now(i, thr, ctx, sky, run):
+        return water_load.Decision(
+            True, False, f"Rouge · 100 % solaire, fin vers {i.now + run:%H:%M}", "heat_solar")
+    if covers_the_peak(sky, i.now, run, ctx, thr):
+        return water_load.Decision(
+            True, False,
+            f"Rouge · soleil + batterie ({ctx.usable_kwh:.1f} kWh) : {need:.1f} kWh, "
+            f"et la soirée reste couverte jusqu'à {PEAK_END:%H:%M}", "heat_solar")
+    return _wait("Rouge · la batterie ne couvrirait plus la soirée — pas de chauffe de jour")
+
+
 __all__ = [
+    "covers_the_peak",
     "DEADLINE",
     "DayHeat",
     "SunSteadiness",

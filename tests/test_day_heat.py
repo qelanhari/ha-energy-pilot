@@ -13,6 +13,7 @@ import pytest  # noqa: E402
 from logic.day_heat import (  # noqa: E402
     DayHeat,
     SunSteadiness,
+    covers_the_peak,
     decide,
     need_kwh,
     net_kwh,
@@ -123,10 +124,9 @@ def test_without_a_driven_battery_nothing_changes(cold, thr):
     assert decide(cold, thr, WAIT, None, sky(400.0)) is WAIT
 
 
-@pytest.mark.parametrize("colour", ["Rouge", None])
-def test_never_on_a_rouge_or_unread_day(cold, thr, colour):
-    rouge = replace(cold, tempo_color=colour)
-    assert decide(rouge, thr, WAIT, heat(usable_kwh=10.0), sky(400.0)) is WAIT
+def test_never_on_an_unread_day(cold, thr):
+    unread = replace(cold, tempo_color=None)
+    assert decide(unread, thr, WAIT, heat(usable_kwh=10.0), sky(400.0)) is WAIT
 
 
 def test_never_off_peak_nor_in_a_manual_mode(cold, thr):
@@ -279,3 +279,91 @@ def test_an_unread_meter_empties_the_window():
 
 def test_without_a_forecast_there_is_no_ratio():
     assert watch(100.0, 0.0).ratio is None
+
+
+# -------------------------------------------------------------------- Rouge
+
+LOCKED = water_load.Decision(False, False, "Rouge HP · aucune charge pilotée", "wait")
+
+
+@pytest.fixture
+def rouge(cold) -> water_load.Inputs:
+    """11:00 on a Rouge day; the run is 3 h 29, the evening lasts until 22:00."""
+    return replace(cold, tempo_color="Rouge", grid_smooth_w=-50.0)
+
+
+def test_on_rouge_the_heat_must_leave_the_evening_covered(rouge, thr):
+    # 400 W of surplus until 17:00, then 500 W of house for five hours:
+    # 2.5 kWh stored would be enough for the heat alone, not for the evening.
+    decision = decide(rouge, thr, LOCKED, heat(usable_kwh=2.5), sky(400.0))
+    assert not decision.signal_switch_on and "soirée" in decision.reason
+
+
+def test_on_rouge_a_battery_that_covers_both_heats(rouge, thr):
+    decision = decide(rouge, thr, LOCKED, heat(usable_kwh=6.0), sky(400.0))
+    assert decision.signal_switch_on and "soirée reste couverte" in decision.reason
+
+
+def test_the_evening_is_counted_with_the_same_margin(rouge, thr):
+    # The run takes 0.25 kW × 3.48 h × 1.1 = 0.96 kWh; the afternoon gives
+    # back 0.4 kW × 2.52 h × 86 % = 0.87; the evening owes 2.5 kWh × 1.1 =
+    # 2.75. 2.84 kWh in all: 2.7 is short, 2.9 is enough.
+    assert not covers_the_peak(sky(400.0), at(11), timedelta(hours=3.48),
+                               heat(usable_kwh=2.7), thr)
+    assert covers_the_peak(sky(400.0), at(11), timedelta(hours=3.48),
+                           heat(usable_kwh=2.9), thr)
+
+
+def test_the_clim_is_part_of_the_evening(rouge, thr):
+    assert not decide(rouge, thr, LOCKED, heat(usable_kwh=6.0, clim_w=1000.0),
+                      sky(400.0)).signal_switch_on
+
+
+def test_a_surplus_the_battery_cannot_hold_is_not_counted_for_the_evening(thr):
+    # 5 kWh of afternoon surplus, but only 1 kWh of room: the evening's
+    # 2.75 kWh cannot come out of it.
+    big = sky(1650.0)
+    assert covers_the_peak(big, at(11), timedelta(hours=2), heat(usable_kwh=1.0), thr)
+    assert not covers_the_peak(big, at(11), timedelta(hours=2),
+                               heat(usable_kwh=1.0, capacity_kwh=1.0), thr)
+
+
+def test_on_rouge_the_sun_alone_may_heat(rouge, thr):
+    # Steady, 900 W on the curve for the whole run, and measured: the meter
+    # exports 50 W and the battery takes 850 W.
+    ctx = heat(usable_kwh=0.0, sun_steady=True, charging_w=850.0)
+    decision = decide(rouge, thr, LOCKED, ctx, sky(900.0))
+    assert decision.signal_switch_on and "100 % solaire" in decision.reason
+
+
+@pytest.mark.parametrize("ctx", [
+    heat(usable_kwh=0.0, sun_steady=False, charging_w=850.0),    # not steady
+    heat(usable_kwh=0.0, sun_steady=True, charging_w=300.0),     # not measured
+])
+def test_on_rouge_a_sun_that_is_not_sure_does_not(rouge, thr, ctx):
+    assert not decide(rouge, thr, LOCKED, ctx, sky(900.0)).signal_switch_on
+
+
+def test_on_rouge_the_curve_must_carry_the_whole_run(rouge, thr):
+    ctx = heat(usable_kwh=0.0, sun_steady=True, charging_w=850.0)
+    assert not decide(rouge, thr, LOCKED, ctx, sky(900.0, h13=300.0)).signal_switch_on
+
+
+def test_on_rouge_too_late_is_too_late(rouge, thr):
+    late = replace(rouge, now=at(14))
+    decision = decide(late, thr, LOCKED, heat(usable_kwh=12.0), sky(400.0))
+    assert not decision.signal_switch_on and "17:00" in decision.reason
+
+
+def test_on_rouge_never_in_the_dark_nor_before_a_machine(rouge, thr):
+    assert decide(rouge, thr, LOCKED, heat(usable_kwh=12.0, producing=False),
+                  sky(400.0)) is LOCKED
+    assert not decide(rouge, thr, LOCKED, heat(usable_kwh=12.0), sky(400.0),
+                      reserve_w=1980.0).signal_switch_on
+
+
+def test_on_rouge_a_cycle_past_its_hold_goes_on_only_if_the_evening_holds(rouge, thr):
+    going = replace(rouge, now=at(14), signal_currently_on=True, signal_on_at=at(11, 30),
+                    heater_power_w=650.0, tank_middle_c=50.0)
+    assert decide(going, thr, LOCKED, heat(usable_kwh=8.0), sky(400.0)).signal_switch_on
+    assert decide(going, thr, LOCKED, heat(usable_kwh=2.0), sky(400.0)) is LOCKED

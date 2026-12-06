@@ -8,15 +8,20 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent
                        / "custom_components" / "appliance_watch"))
 
 import pytest  # noqa: E402
+from logic.battery import BatterySpec, Efficiency  # noqa: E402
 from logic.battery_control import (  # noqa: E402
     SETPOINT_BOUND_W,
+    ChargeRate,
     SetpointConfig,
     SunWatch,
     WriteBudget,
     battery_first,
     bounded,
+    charge_time,
+    latest_start,
     needs_write,
     router_grid_w,
+    slot_minutes,
     slot_wanted,
     wanted_setpoint,
 )
@@ -159,31 +164,85 @@ def test_only_a_read_and_different_setpoint_is_written(actual, write):
 
 # ----------------------------------------------------------- the charge slot
 
+SPEC = BatterySpec(capacity_kwh=16.0, floor_pct=20.0, ceiling_pct=95.0)
+EFF = Efficiency(charge=0.94, discharge=0.92)
+
+
+def test_a_charge_takes_its_energy_at_a_cautious_power_plus_margins():
+    # 30 → 90 %: 9.6 kWh DC, 10.21 AC, 3.40 h at 3 kW, × 1.15, + 15 min.
+    expected = timedelta(hours=9.6 / 0.94 / 3 * 1.15, minutes=15)
+    assert charge_time(30, 90, SPEC, EFF).total_seconds() == pytest.approx(
+        expected.total_seconds())
+
+
+def test_the_top_of_the_charge_is_counted_slower():
+    # 95 → 100 %: 0.85 kWh AC at 1 kW, against 0.28 h at 3 kW.
+    top = charge_time(95, 100, SPEC, EFF).total_seconds()
+    assert top == pytest.approx(0.8 / 0.94 * 1.15 * 3600 + 900)
+    assert charge_time(30, 100, SPEC, EFF).total_seconds() == pytest.approx(
+        charge_time(30, 95, SPEC, EFF).total_seconds() + top - 900)
+
+
+def test_nothing_to_charge_takes_no_time():
+    assert charge_time(90, 90, SPEC, EFF) == timedelta()
+
+
+def test_a_lower_charge_limit_starts_earlier():
+    assert (charge_time(30, 90, SPEC, EFF, ChargeRate(bulk_w=1500))
+            > charge_time(30, 90, SPEC, EFF))
+
+
+def test_the_charge_starts_as_late_as_ends_at_0555():
+    start = latest_start(at(22, 30), 60, 90, SPEC, EFF)
+    assert start + charge_time(60, 90, SPEC, EFF) == at(5, 55) + timedelta(days=1)
+
+
+def test_after_midnight_the_end_is_this_morning():
+    assert latest_start(at(1), 60, 90, SPEC, EFF) == at(5, 55) - charge_time(60, 90, SPEC, EFF)
+
+
+def test_a_long_charge_never_starts_before_off_peak():
+    slow = ChargeRate(bulk_w=500)
+    assert latest_start(at(23), 20, 100, SPEC, EFF, slow) == at(22)
+
+
+def test_a_falling_soc_brings_the_start_forward():
+    assert latest_start(at(23), 40, 90, SPEC, EFF) < latest_start(at(23), 60, 90, SPEC, EFF)
+
 
 @pytest.mark.parametrize("mode", [GRID_CHARGE, BALANCE_CHARGE])
-def test_the_slot_is_armed_the_evening_the_plan_asks(mode):
-    assert slot_wanted(at(21, 5), mode, False) is True
+def test_the_slot_is_armed_when_its_start_has_come(mode):
+    assert slot_wanted(at(2), mode, False, at(1, 45)) is True
 
 
-def test_not_before_the_evening():
-    assert slot_wanted(at(15), GRID_CHARGE, False) is False
+def test_not_before_its_start():
+    assert slot_wanted(at(23), GRID_CHARGE, False, at(1, 45) + timedelta(days=1)) is False
+
+
+def test_not_by_day_even_with_a_start_in_the_past():
+    assert slot_wanted(at(15), GRID_CHARGE, False, at(2)) is False
 
 
 def test_an_autonomous_night_leaves_it_off():
-    assert slot_wanted(at(23), AUTO, False) is False
+    assert slot_wanted(at(23), AUTO, False, None) is False
 
 
 def test_once_charged_the_slot_holds_until_the_peak():
-    # The plan says "enough" at 02:00: disarming would spend the charge off-peak.
-    assert slot_wanted(at(2), AUTO, True) is True
+    # The plan says "enough" at 04:00: disarming would spend the charge off-peak.
+    assert slot_wanted(at(4), AUTO, True, None) is True
+    assert slot_wanted(at(5, 57), AUTO, True, None) is True
 
 
 def test_it_is_disarmed_by_day_whoever_armed_it():
-    assert slot_wanted(at(6), GRID_CHARGE, True) is False
+    assert slot_wanted(at(6), GRID_CHARGE, True, at(2)) is False
 
 
 def test_an_unread_slot_is_left_alone():
-    assert slot_wanted(at(23), GRID_CHARGE, None) is None
+    assert slot_wanted(at(23), GRID_CHARGE, None, at(22)) is None
+
+
+def test_the_slot_runs_from_this_minute_to_0555():
+    assert slot_minutes(at(1, 45).replace(second=20)) == 250.0
 
 
 # ------------------------------------------------- the meter behind a battery
