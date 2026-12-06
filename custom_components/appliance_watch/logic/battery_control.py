@@ -111,12 +111,13 @@ class SetpointConfig:
     strict_w: float = DEFAULT_STRICT_W
     relaxed_w: float = DEFAULT_RELAXED_W
     # The panels "produce" above pv_on_w held for on_hold, and stop below
-    # pv_off_w held for off_hold: dawn, dusk and a grey noon hover around
-    # any single threshold.
-    pv_on_w: float = 100.0
-    pv_off_w: float = 50.0
+    # pv_off_w held for off_hold. pv_off_w stays above the strict export
+    # (+ the meters' gap): below it, the watts exported come from the
+    # battery, which the owner's rule forbids. Hence the short off_hold.
+    pv_on_w: float = 150.0
+    pv_off_w: float = 100.0
     on_hold: timedelta = timedelta(minutes=10)
-    off_hold: timedelta = timedelta(minutes=30)
+    off_hold: timedelta = timedelta(minutes=5)
     # Writes to the GX's settings: apart by this much, and no more per day.
     dwell: timedelta = timedelta(minutes=30)
     max_writes_per_day: int = 12
