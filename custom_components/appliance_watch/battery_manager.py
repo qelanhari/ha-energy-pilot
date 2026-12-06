@@ -218,10 +218,11 @@ class BatteryManager:
         self.memory = memory_from_dict(data.get("batterie"))
         self.clim = model_from_dict(data.get("clim"))
         self.driving = bool(data.get("pilotage", False))
+        self._budget = WriteBudget.from_dict(data.get("ecritures_gx"))
 
     def _as_dict(self) -> dict[str, Any]:
         return {"batterie": memory_as_dict(self.memory), "clim": model_as_dict(self.clim),
-                "pilotage": self.driving}
+                "pilotage": self.driving, "ecritures_gx": self._budget.as_dict()}
 
     def _save(self) -> None:
         self._store.async_delay_save(self._as_dict, SAVE_DELAY_S)
@@ -388,7 +389,7 @@ class BatteryManager:
         entity = self._read.entity(CONF_ESS_SETPOINT)
         actual = self._read.number(CONF_ESS_SETPOINT)
         if (entity is None or not needs_write(wanted.watts, actual)
-                or not self._budget.allows(local, self.setpoint_config())):
+                or not self._budget.allows(local, self.setpoint_config(), wanted.watts)):
             return
         # Spent even when refused: a GX that says no is not asked every tick.
         self._budget.spend(local)

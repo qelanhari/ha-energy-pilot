@@ -118,9 +118,10 @@ class SetpointConfig:
     pv_off_w: float = 100.0
     on_hold: timedelta = timedelta(minutes=10)
     off_hold: timedelta = timedelta(minutes=5)
-    # Writes to the GX's settings: apart by this much, and no more per day.
-    dwell: timedelta = timedelta(minutes=30)
-    max_writes_per_day: int = 12
+    # Writes to the GX's settings (its flash): apart by this much, and no
+    # more per day; the last one is kept for the night's (relaxed) value.
+    dwell: timedelta = timedelta(minutes=5)
+    max_writes_per_day: int = 6
 
 
 def bounded(watts: float) -> float:
@@ -186,23 +187,43 @@ def wanted_setpoint(now: datetime, *, healthy: bool, producing: bool,
 
 @dataclass
 class WriteBudget:
-    """How often the GX's settings may be written. Not persisted: a restart
-    grants one write at once, which is the one that restores a setpoint."""
+    """How often the GX's settings may be written. Persisted, so that a
+    restart grants nothing more. The day's last write is reserved for the
+    relaxed value: whatever the clouds did, the GX can always be put back
+    to the night's setpoint, and never stays exporting the battery."""
 
     last_at: datetime | None = None
     day: date | None = None
     count: int = 0
 
-    def allows(self, now: datetime, cfg: SetpointConfig) -> bool:
+    def left(self, now: datetime, cfg: SetpointConfig) -> int:
+        return cfg.max_writes_per_day - (self.count if self.day == now.date() else 0)
+
+    def allows(self, now: datetime, cfg: SetpointConfig, wanted: float) -> bool:
         if self.last_at is not None and now - self.last_at < cfg.dwell:
             return False
-        return self.day != now.date() or self.count < cfg.max_writes_per_day
+        left = self.left(now, cfg)
+        return left > 1 or (left == 1 and wanted == bounded(cfg.relaxed_w))
 
     def spend(self, now: datetime) -> None:
         if self.day != now.date():
             self.day, self.count = now.date(), 0
         self.count += 1
         self.last_at = now
+
+    def as_dict(self) -> dict:
+        return {"last_at": self.last_at.isoformat() if self.last_at else None,
+                "day": self.day.isoformat() if self.day else None, "count": self.count}
+
+    @classmethod
+    def from_dict(cls, data: dict | None) -> "WriteBudget":
+        """Anything unreadable starts afresh."""
+        try:
+            return cls(last_at=datetime.fromisoformat(data["last_at"]) if data["last_at"] else None,
+                       day=date.fromisoformat(data["day"]) if data["day"] else None,
+                       count=int(data["count"]))
+        except (TypeError, KeyError, ValueError):
+            return cls()
 
 
 def needs_write(wanted: float, actual: float | None) -> bool:

@@ -479,7 +479,9 @@ during a day heat: −50 W. The rest of the time: +30 W, so the battery is not
 exported by night. The ESS swings ±70 W around it. "Producing" is ≥ 150 W
 held 10 min, until < 100 W held 5 min: below 100 W the panels no longer cover
 the 50 W exported, the battery would. Writes go to the GX's flash: only when
-the value read differs, 30 min apart, 12 a day at most, never beyond ±100 W.
+the value read differs, 5 min apart, 6 a day at most (counted across restarts),
+the last one kept for the relaxed value so the night never starts on −50 W;
+never beyond ±100 W.
 The relaxed value is written back when the switch goes off, the integration
 unloads or Home Assistant stops; after a crash, what stays is at most 100 W.
 

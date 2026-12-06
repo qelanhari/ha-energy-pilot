@@ -145,22 +145,51 @@ def test_an_unread_meter_leaves_things_as_they_are():
 # --------------------------------------------------------- the write budget
 
 
+STRICT, RELAXED = CFG.strict_w, CFG.relaxed_w
+
+
 def test_two_writes_are_kept_apart():
     budget = WriteBudget()
-    assert budget.allows(at(8), CFG)
+    assert budget.allows(at(8), CFG, STRICT)
     budget.spend(at(8))
-    assert not budget.allows(at(8, 29), CFG)
-    assert budget.allows(at(8, 30), CFG)
+    assert not budget.allows(at(8, 4), CFG, RELAXED)
+    assert budget.allows(at(8, 5), CFG, RELAXED)
+
+
+def spend_all_but(budget: WriteBudget, now: datetime, keep: int) -> datetime:
+    for _ in range(CFG.max_writes_per_day - keep):
+        budget.spend(now)
+        now += CFG.dwell
+    return now
+
+
+def test_the_last_write_is_kept_for_the_night():
+    budget = WriteBudget()
+    now = spend_all_but(budget, at(8), keep=1)
+    assert not budget.allows(now, CFG, STRICT)
+    assert budget.allows(now, CFG, RELAXED)
 
 
 def test_a_day_has_a_quota():
-    budget, now = WriteBudget(), at(0)
-    for _ in range(CFG.max_writes_per_day):
-        assert budget.allows(now, CFG)
-        budget.spend(now)
-        now += CFG.dwell
-    assert not budget.allows(now, CFG)
-    assert budget.allows(now.replace(hour=0) + timedelta(days=1), CFG)
+    budget = WriteBudget()
+    now = spend_all_but(budget, at(8), keep=0)
+    assert not budget.allows(now, CFG, RELAXED)
+    assert budget.allows(now.replace(hour=0) + timedelta(days=1), CFG, STRICT)
+
+
+def test_the_quota_is_six():
+    assert CFG.max_writes_per_day == 6
+
+
+def test_the_budget_survives_a_restart():
+    budget = WriteBudget()
+    spend_all_but(budget, at(8), keep=1)
+    again = WriteBudget.from_dict(budget.as_dict())
+    assert again == budget
+
+
+def test_an_unreadable_budget_starts_afresh():
+    assert WriteBudget.from_dict({"count": "x"}) == WriteBudget()
 
 
 @pytest.mark.parametrize("actual, write", [(None, False), (-50.0, False), (30.0, True)])
