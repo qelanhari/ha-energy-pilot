@@ -325,17 +325,17 @@ async def test_the_eve_of_rouge_charges_as_late_as_ends_at_0555(hass, eve):
     hass.states.async_set("sun.sun", "below_horizon")
     hass.states.async_set(HC, "on")
     hass.states.async_set(NEXT, "Rouge")
-    battery_ok(hass, "70")      # 4.28 + 0.86 kWh AC: 2 h 52 with margins → 03:03
+    battery_ok(hass, "70")      # 4.28 + 0.86 kWh AC: 2 h 52 with margins, 1 h held at the top → 02:03
     ess_as_found(hass)
     turn_on, _, set_value = await with_time(hass)
     entry = await setup_entry(hass, DRIVEN)
     await battery_of(hass, entry).async_set_driving(True)
 
-    await run(hass, eve, minutes=4 * 60)        # 03:00
+    await run(hass, eve, minutes=3 * 60)        # 02:00
     assert turn_on == [] and written(set_value, SLOT_START) == []
-    await run(hass, eve, minutes=10)            # 03:10
-    assert written(set_value, SLOT_START) == ["03:03:00"]
-    assert written(set_value, SLOT_DURATION) == [172.0]
+    await run(hass, eve, minutes=10)            # 02:10
+    assert written(set_value, SLOT_START) == ["02:03:00"]
+    assert written(set_value, SLOT_DURATION) == [232.0]
     assert written(set_value, SLOT_SOC) == [100.0]
     assert [call.data["entity_id"] for call in turn_on] == [SLOT_ON]
     # Bleu off-peak, no sun: the setpoint stays where it was.

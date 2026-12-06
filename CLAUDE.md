@@ -126,5 +126,7 @@ the MultiPlus's "AC input power" is the *grid* and "AC output" the house: the
 battery is input − output, neither alone (verified 4 Dec 2026: in 50 W, out
 1 932 W, DC −2 017 W). The GX's DC counters fall back to 0 on reconnection.
 
+`logic/pool_need.py` holds the winter pump to its daily need when a battery
+stores; `PUMP_W` v1/v2 are metered values — a trace before changing them.
 The need constants in `day_heat.py` (kWh per °C) are measurements like the
 detector's: 101 heater cycles, Sept-Dec 2026.

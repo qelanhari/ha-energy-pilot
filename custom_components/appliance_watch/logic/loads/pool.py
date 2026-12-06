@@ -22,9 +22,12 @@ from datetime import datetime, time, timedelta
 
 from ..tempo import BLEU, is_rouge, maybe_rouge
 
-# Speed → expected mains draw, in Watts. Calibrated by the user for a
-# Hayward VSTD on an Antea VS box.
-PUMP_W: dict[int, int] = {0: 0, 1: 160, 2: 500, 3: 1100}
+# Speed → expected mains draw, in Watts, for a Hayward VSTD on an Antea VS
+# box. ROUTEUR: v1 and v2 as metered on the pump's own Shelly, 27 Nov-6 Dec
+# 2026 (cold water): 194-214 W over 9 runs, 670-698 W over 3 — the 160 and
+# 500 W entered by hand let the heater count on watts the pump did not give
+# back. v3 has not run since the meter was fitted: still the hand figure.
+PUMP_W: dict[int, int] = {0: 0, 1: 200, 2: 680, 3: 1100}
 
 MODE_AUTO = "auto"
 MODE_WINTER = "winter"
@@ -205,6 +208,11 @@ def season_for(i: Inputs, thr: Thresholds) -> str:
         else SEASON_WINTER
 
 
+def winter_regime(i: Inputs, season: str) -> bool:
+    """ROUTEUR: winter rules apply — forced by hand, or by the water in auto."""
+    return i.mode == MODE_WINTER or (i.mode == MODE_AUTO and season == SEASON_WINTER)
+
+
 def _rouge_peak(i: Inputs) -> bool:
     """ROUTEUR: a Rouge day, outside the off-peak window.
 
@@ -278,7 +286,7 @@ def _decide_impl(i: Inputs, thr: Thresholds, season: str) -> Decision:
 
     # 1a. Winter: solar-only operation, capped at v1, force-off on Tempo Red.
     # ROUTEUR: reached by the water temperature too, not only by hand.
-    if i.mode == MODE_WINTER or (i.mode == MODE_AUTO and season == SEASON_WINTER):
+    if winter_regime(i, season):
         owed = winter_top_up_due(i, thr)
         if owed is not None:
             stir = winter_stir_owed(i, thr)

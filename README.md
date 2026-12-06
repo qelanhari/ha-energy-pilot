@@ -248,6 +248,24 @@ the same grid meter and claimed the same surplus. One smoothed grid
   Of those, 30 minutes a day stir the water at v3 (v2 if the sun pays for
   no more): v1 alone let algae settle in the corners in November 2026. On
   the sun when it can, otherwise at v3 at the start of the night top-up.
+  Speeds as metered on the pump's own Shelly (Nov-Dec 2026): v1 ≈ 200 W,
+  v2 ≈ 680 W; v3 has not run since, still 1 100 W by hand. A step up must
+  also show on the live meter, not only on the smoothed one, which trails a
+  load that has just started (6 Dec: the pump went to v2 a minute after the
+  heater, for three minutes on the battery).
+- **Pool pump with a battery** (`logic/pool_need.py`, winter only): the
+  "surplus" is what charges the battery, so the pump is held to the day's
+  need — 120 min, of which 30 stirred — and stops once it is covered; only
+  a battery at its ceiling leaves it the surplus. v2 is expensive: it runs
+  for the stir's minutes and nothing else (v3 only on a full battery), the
+  rest at v1. When the surplus does not carry it, a driven battery may: by
+  day, off a Rouge day, no machine still to heat, heater idle, and only if
+  what is left covers the tank's due before 17:00 and the house until
+  22:00. Otherwise the off-peak top-up above is the fallback, unchanged.
+  The sensor shows `besoin_du_jour_min`, `filtration_du_jour_min`,
+  `source` (solaire / batterie / heures creuses) and `attente_batterie`.
+  Summer has no daily target (v1 is its round-the-clock baseline): left as
+  it was.
 - **Rainwater pumps** are not routed: they pump when the water is there.
   They are ordinary consumption for the router.
 

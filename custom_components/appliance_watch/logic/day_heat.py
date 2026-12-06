@@ -274,18 +274,21 @@ def _keep_going(i: water_load.Inputs, thr: water_load.Thresholds,
 # ------------------------------------------------------------------ Rouge
 
 
-def covers_the_peak(sky: Sky, now: datetime, run: timedelta, ctx: DayHeat,
-                    thr: water_load.Thresholds) -> bool:
-    """With the heater on for ``run``, does the battery last until 22:00?
+def lasts_the_peak(sky: Sky, now: datetime, run: timedelta, ctx: DayHeat,
+                   load_w: float, held_kwh: float = 0.0) -> bool:
+    """With ``load_w`` on for ``run``, does the battery last until 22:00?
 
-    Hour by hour from what it holds: the sky less the house and the clim,
-    less the heater while it runs. A surplus is stored at the round trip, up
-    to what the battery can hold; a draw is taken with the safety margin.
-    Below the floor at any hour is a peak hour bought: no.
+    Hour by hour from what it holds, less ``held_kwh`` already promised
+    elsewhere: the sky less the house and the clim, less the load while it
+    runs. A surplus is stored at the round trip, up to what the battery can
+    hold; a draw is taken with the safety margin. Below the floor at any
+    hour is a peak hour bought: no.
     """
     if ctx.usable_kwh is None:
         return False
-    level, scale, at = ctx.usable_kwh, _scale(ctx), now
+    level, scale, at = ctx.usable_kwh - held_kwh * SAFETY, _scale(ctx), now
+    if level < 0:
+        return False
     end = now.replace(hour=PEAK_END.hour, minute=0, second=0, microsecond=0)
     while at < end:
         stop = min(at.replace(minute=0, second=0, microsecond=0) + timedelta(hours=1), end)
@@ -293,7 +296,7 @@ def covers_the_peak(sky: Sky, now: datetime, run: timedelta, ctx: DayHeat,
             stop = min(stop, now + run)
         watts = _net_w(sky, at, scale) - ctx.clim_w
         if at < now + run:
-            watts -= thr.heater_nominal_w
+            watts -= load_w
         kwh = watts * (stop - at).total_seconds() / 3600 / 1000
         level += kwh * ctx.round_trip if kwh > 0 else kwh * SAFETY
         if ctx.capacity_kwh is not None:
@@ -302,6 +305,26 @@ def covers_the_peak(sky: Sky, now: datetime, run: timedelta, ctx: DayHeat,
             return False
         at = stop
     return True
+
+
+def covers_the_peak(sky: Sky, now: datetime, run: timedelta, ctx: DayHeat,
+                    thr: water_load.Thresholds) -> bool:
+    """With the heater on for ``run``, does the battery last until 22:00?"""
+    return lasts_the_peak(sky, now, run, ctx, thr.heater_nominal_w)
+
+
+def owed_kwh(i: water_load.Inputs, thr: water_load.Thresholds,
+             ctx: DayHeat) -> float | None:
+    """What today's day heat may still take from the battery: nothing else
+    may count on it. 0 once the deadline has passed with the heater off, or
+    out of automatic mode; None when the tank is unread."""
+    if i.mode != water_load.MODE_AUTO:
+        return 0.0
+    if not i.signal_currently_on and i.now >= _deadline(i.now, ctx.deadline):
+        return 0.0
+    if i.tank_middle_c is None:
+        return None
+    return need_kwh(i.tank_middle_c, thr.target_top_c) or 0.0
 
 
 def _sun_alone_now(i: water_load.Inputs, thr: water_load.Thresholds, ctx: DayHeat,
@@ -352,8 +375,10 @@ __all__ = [
     "DayHeat",
     "SunSteadiness",
     "decide",
+    "lasts_the_peak",
     "need_kwh",
     "net_kwh",
+    "owed_kwh",
     "run_time",
     "sun_alone_start",
 ]

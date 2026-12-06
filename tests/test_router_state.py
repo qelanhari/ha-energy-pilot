@@ -106,7 +106,7 @@ def test_abundant_streak_restarts_after_a_break():
 def test_pump_step_is_booked_before_the_meter_shows_it():
     memory = RouterMemory(grid_smooth_w=-900.0)
     memory.book_pump_step(1, 2)
-    assert memory.grid_smooth_w == pytest.approx(-900.0 + 500 - 160)
+    assert memory.grid_smooth_w == pytest.approx(-900.0 + 680 - 200)
 
 
 def test_leaving_v3_starts_the_cooldown():

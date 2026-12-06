@@ -82,6 +82,10 @@ def _pool_attributes(router: SolarRouter) -> dict[str, Any]:
         "cede_au_chauffe_eau_w": round(allocation.pool_yield_w),
         "filtration_du_jour_min": round(router.memory.pool.filtered_min),
         "brassage_du_jour_min": round(router.memory.pool.stirred_min),
+        "besoin_du_jour_min": _round(allocation.pool_status.needed_min),
+        "brassage_voulu_min": _round(allocation.pool_status.stir_needed_min),
+        "source": allocation.pool_status.source,
+        "attente_batterie": allocation.pool_status.waiting,
         "pilotage": router.memory.piloting,
     }
 

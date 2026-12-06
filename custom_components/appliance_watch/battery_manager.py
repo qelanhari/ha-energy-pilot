@@ -291,7 +291,8 @@ class BatteryManager:
         producing = self.sun.feed(local, pv, self.setpoint_config())
         sky = self.router.sky
         self.steadiness.feed(local, pv, sky.pv_w(local) if sky else None)
-        heat = DayHeat(usable_kwh=self.usable_kwh, full=is_full(self.soc_pct, self.spec()),
+        full = is_full(self.soc_pct, self.spec())
+        heat = DayHeat(usable_kwh=self.usable_kwh, full=full,
                        producing=producing, sun_steady=self.steadiness.steady,
                        sun_ratio=self.steadiness.ratio,
                        charging_w=max(self.power_w or 0.0, 0.0),
@@ -303,7 +304,9 @@ class BatteryManager:
             ac_w=self.power_w if self.measures_power else None,
             first=battery_first(local, self.router.tempo_today(), self._is_hc()),
             # The heater counts on the battery only when it is driven and well.
-            day_heat=heat if self.driving and self.healthy else None)
+            day_heat=heat if self.driving and self.healthy else None,
+            # Unread, the pump is left to its own rules.
+            full=full if self.measures_power and self.soc_pct is not None else None)
         return self.view
 
     async def process(self, now: datetime) -> None:

@@ -267,6 +267,7 @@ class BatteryView:
     ac_w: float | None = None         # > 0 charging; None when unread
     first: bool = False               # the battery outranks heater and pump
     day_heat: DayHeat | None = None   # None: no battery-assisted heating
+    full: bool | None = None          # at its ceiling; None: no battery read
 
 
 __all__ = [

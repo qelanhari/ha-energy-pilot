@@ -242,8 +242,8 @@ class SolarRouter:
         # own draw. (The heater's energy is booked on the real meter: what
         # the battery gave it was not bought.)
         bare = grid - (battery.ac_w or 0.0)
-        smoothed = self.memory.feed_grid(
-            now, router_grid_w(grid, battery.ac_w, first=battery.first))
+        seen_now = router_grid_w(grid, battery.ac_w, first=battery.first)
+        smoothed = self.memory.feed_grid(now, seen_now)
         self.memory.feed_pv(now, self._watts(CONF_SOLAR))
         curve = await self.forecast.refresh(now)
         house = (unidentified_w if metered_house
@@ -262,7 +262,8 @@ class SolarRouter:
         self.snapshot = Snapshot(water=water, pool=pool, pool_powered=powered)
         self.allocation = route(smoothed, water, self.water_thresholds(),
                                 pool, self.pool_thresholds(), running,
-                                heat=battery.day_heat, sky=self.sky)
+                                heat=battery.day_heat, sky=self.sky,
+                                battery_full=battery.full, grid_now_w=seen_now)
         self.memory.pool.season = self.allocation.pool.season
         # The skim request is spent once read, granted or not.
         self.memory.pool.skim_requested = False

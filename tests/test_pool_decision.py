@@ -484,16 +484,16 @@ class TestHysteresis:
         """Regression for the observed 5-minute 1↔2 cycling.
 
         Enter v2 right at the boundary, then re-decide against the grid as it
-        actually reads once the pump's own 340 W is being drawn, plus a little
+        actually reads once the pump's own 480 W is being drawn, plus a little
         adverse drift. Under the old symmetric test that reading fell on the
         wrong side of -200 and the pump was sent straight back to v1.
         """
         entering = replace(
-            pool_inputs, grid_w=-541.0, pump_speed=1, water_temp_c=26.0
+            pool_inputs, grid_w=-681.0, pump_speed=1, water_temp_c=26.0
         )
         assert decide(entering, pool_thr).target_speed == 2
 
-        settled = replace(entering, pump_speed=2, grid_w=-541.0 + 340.0 + 5.0)
+        settled = replace(entering, pump_speed=2, grid_w=-681.0 + 480.0 + 5.0)
         assert settled.grid_w > -pool_thr.safety_margin_w  # old test would have dropped
         assert decide(settled, pool_thr).target_speed == 2
 

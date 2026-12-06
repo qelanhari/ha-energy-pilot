@@ -30,7 +30,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, replace
 
-from . import day_heat
+from . import day_heat, pool_need
 from .loads import pool as pool_load
 from .loads import water_heater as water_load
 from .solar_curve import Sky
@@ -132,6 +132,8 @@ class Allocation:
     # The pump's draw above v1 in automatic mode, counted as surplus for the
     # heater (and the armed washer): the pump yields it.
     pool_yield_w: float = 0.0
+    # The pump's day: needed, done, what pays for it, why it waits.
+    pool_status: pool_need.Status = pool_need.Status()
 
 
 def appliance_reserve_w(running: list[RunningAppliance]) -> float:
@@ -177,6 +179,8 @@ def route(
     *,
     heat: day_heat.DayHeat | None = None,
     sky: Sky | None = None,
+    battery_full: bool | None = None,
+    grid_now_w: float | None = None,
 ) -> Allocation:
     """Decide for every load, in priority order.
 
@@ -190,6 +194,11 @@ def route(
     With a battery, ``grid_smooth_w`` is the meter with the battery's power
     put back (``battery_control.router_grid_w``), and ``heat`` lets the
     heater's day cycle count on what the battery holds (:mod:`day_heat`).
+    ``battery_full`` (None without a battery) holds the pump to its day's
+    need while the battery still stores (:mod:`pool_need`).
+
+    ``grid_now_w`` is the same meter, unsmoothed: the pump steps up only if
+    it agrees (see :func:`_confirmed`).
     """
     running = running or []
     reserve = appliance_reserve_w(running)
@@ -213,7 +222,15 @@ def route(
         claimed = max(0.0, water_thr.heater_nominal_w - water_inputs.heater_power_w)
 
     pool_grid = grid_smooth_w + claimed
-    pool = pool_load.decide(replace(pool_inputs, grid_w=pool_grid), pool_thr)
+    seen_pool = replace(pool_inputs, grid_w=pool_grid)
+    brain = _confirmed(seen_pool, pool_thr, grid_now_w, claimed)
+    pool, pool_status = pool_need.decide(
+        seen_pool, pool_thr, brain,
+        pool_need.Context(
+            full=battery_full, heat=heat, sky=sky,
+            heater_kwh=day_heat.owed_kwh(water_inputs, water_thr, heat) if heat else 0.0,
+            heater_busy=water.signal_switch_on or water_inputs.signal_currently_on,
+            machine_busy=reserve > 0 or any(has_priority(item) for item in running)))
 
     return Allocation(
         water=water,
@@ -223,7 +240,30 @@ def route(
         grid_for_pool_w=pool_grid,
         claimed_by_water_w=claimed,
         pool_yield_w=yielded,
+        pool_status=pool_status,
     )
+
+
+def _confirmed(seen: pool_load.Inputs, thr: pool_load.Thresholds,
+               grid_now_w: float | None, claimed: float) -> pool_load.Decision:
+    """The pump's brain, with a step up the live meter has to confirm.
+
+    The smoothed grid trails a load that has just started by minutes. On
+    6 Dec 2026 the heater began drawing at 11:19 and the pump, still shown
+    670 W of surplus, went to v2 at 11:20: three minutes on the battery
+    under the sun. Stepping down stays on the smoothed figure — a cloud is
+    not a reason to stop.
+    """
+    brain = pool_load.decide(seen, thr)
+    if grid_now_w is None or brain.target_speed <= seen.pump_speed:
+        return brain
+    live = pool_load.decide(replace(seen, grid_w=max(seen.grid_w, grid_now_w + claimed)), thr)
+    if live.target_speed >= brain.target_speed:
+        return brain
+    if live.target_speed >= seen.pump_speed:
+        return live
+    return replace(brain, target_speed=seen.pump_speed, enter_v3=False, leave_v3=False,
+                   reason="surplus pas encore confirmé par le compteur")
 
 
 def summary(allocation: Allocation) -> str:

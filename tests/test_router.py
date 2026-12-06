@@ -268,7 +268,7 @@ def test_a_speed_set_by_hand_is_not_borrowed(pool_inputs):
     assert pool_yield_w(replace(pool_inputs, pump_speed=3, mode="v3")) == 0.0
 
 
-@pytest.mark.parametrize(("speed", "watts"), [(0, 0.0), (1, 0.0), (2, 340.0), (3, 940.0)])
+@pytest.mark.parametrize(("speed", "watts"), [(0, 0.0), (1, 0.0), (2, 480.0), (3, 900.0)])
 def test_the_pump_yields_its_draw_above_v1(pool_inputs, speed, watts):
     assert pool_yield_w(replace(pool_inputs, pump_speed=speed)) == pytest.approx(watts)
 
@@ -276,7 +276,7 @@ def test_the_pump_yields_its_draw_above_v1(pool_inputs, speed, watts):
 def test_in_winter_the_pump_yields_all_of_v1(pool_inputs):
     """Cold water: v1 runs on the sun alone, so its watts are the heater's."""
     winter = replace(pool_inputs, water_temp_c=9.0)
-    assert pool_yield_w(winter) == pytest.approx(160.0)
+    assert pool_yield_w(winter) == pytest.approx(200.0)
 
 
 def test_at_night_the_winter_pump_yields_nothing(pool_inputs):
@@ -298,6 +298,58 @@ def test_19_11_the_heater_starts_on_what_the_winter_pump_borrows(
     assert allocation.water.signal_switch_on is True
     # Both fit: the meter still exports ~130 W, the pump keeps its v1.
     assert allocation.grid_for_pool_w == pytest.approx(-129.0)
+
+
+def _stir_owed(pool_inputs, **kw):
+    """Winter, v1 on the sun, the day's stir still to run."""
+    return replace(pool_inputs, water_temp_c=9.0, pump_speed=1, season="hiver",
+                   stirred_today_min=0.0, **kw)
+
+
+def _heating(base_inputs, t0):
+    return replace(base_inputs, signal_currently_on=True, signal_on_at=t0,
+                   heater_power_w=622.0, grid_smooth_w=-670.0)
+
+
+def test_06_12_the_pump_does_not_step_up_on_a_surplus_the_heater_just_took(
+    base_inputs, router_thr, pool_inputs, pool_thr, t0
+):
+    """11:19:55, a minute after the heater started: the smoothed grid still
+    showed 670 W exported, the meter 100 W. The pump went to v2 (680 W)."""
+    allocation = route(-670.0, _heating(base_inputs, t0), router_thr,
+                       _stir_owed(pool_inputs, now=t0), pool_thr, grid_now_w=-100.0)
+
+    assert allocation.pool.target_speed == 1
+
+
+def test_the_pump_steps_up_once_the_live_meter_agrees(
+    base_inputs, router_thr, pool_inputs, pool_thr, t0
+):
+    allocation = route(-900.0, _heating(base_inputs, t0), router_thr,
+                       _stir_owed(pool_inputs, now=t0), pool_thr, grid_now_w=-850.0)
+
+    assert allocation.pool.target_speed >= 2
+
+
+def test_a_cloud_on_the_live_meter_does_not_stop_the_pump(
+    base_inputs, router_thr, pool_inputs, pool_thr, t0
+):
+    allocation = route(-300.0, _heating(base_inputs, t0), router_thr,
+                       _stir_owed(pool_inputs, now=t0), pool_thr, grid_now_w=400.0)
+
+    assert allocation.pool.target_speed == 1
+
+
+def test_with_a_battery_storing_the_router_reports_the_pump_s_day(
+    base_inputs, router_thr, pool_inputs, pool_thr, t0
+):
+    done = replace(_stir_owed(pool_inputs, now=t0), stirred_today_min=30.0,
+                   filtered_today_min=125.0)
+    allocation = route(-900.0, replace(base_inputs, grid_smooth_w=-900.0), router_thr,
+                       done, pool_thr, battery_full=False)
+
+    assert allocation.pool.target_speed == 0
+    assert allocation.pool_status.needed_min == 120.0
 
 
 # ---------------------------------------------------------------------------

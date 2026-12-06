@@ -248,7 +248,7 @@ async def test_the_borrowed_watts_are_offered_only_while_driving(hass, noon):
     await drive(hass, entry)
     await run(hass, noon, minutes=1)
 
-    assert (observing, router.pool_yield_w) == (0.0, 340.0)
+    assert (observing, router.pool_yield_w) == (0.0, 480.0)
 
 
 async def test_the_armed_washer_counts_on_what_the_pump_borrowed(hass, noon):
@@ -263,7 +263,7 @@ async def test_the_armed_washer_counts_on_what_the_pump_borrowed(hass, noon):
     await run(hass, noon, minutes=31)
 
     held = coordinator.solar._starter.held_export_w(dt_util.utcnow())
-    assert held == pytest.approx(300.0 + 340.0)
+    assert held == pytest.approx(300.0 + 480.0)
 
 
 async def test_an_armed_washer_owes_its_heating_before_the_heater(hass, noon):
