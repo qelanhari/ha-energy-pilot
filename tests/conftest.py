@@ -24,7 +24,7 @@ from logic.loads.water_heater import Inputs, Thresholds  # noqa: E402
 
 def _ha_plugin_available() -> bool:
     try:
-        import pytest_homeassistant_custom_component  # noqa: F401
+        import pytest_homeassistant  # noqa: F401
     except ImportError:
         return False
     return True

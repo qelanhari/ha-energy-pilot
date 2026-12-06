@@ -8,11 +8,12 @@
 # This file lists the extra packages needed for the config-flow and coordinator
 # tests, which run against a mocked Home Assistant.
 #
-#     python3 -m venv .venv-test
-#     .venv-test/bin/pip install -r requirements_test.txt
+#     uv venv -p 3.14.4 .venv-test   # 3.14.3: recorder fixtures crash
+#     uv pip install -p .venv-test -r requirements_test.txt
 #     .venv-test/bin/pytest
 #
 # The brew-managed system Python on macOS frequently conflicts with these
 # dependencies; the venv keeps the install isolated and disposable.
 
-pytest-homeassistant-custom-component
+# Same version as HA core (pytest-homeassistant-custom-component stopped at 2026.10.4).
+pytest-homeassistant>=2026.12.0

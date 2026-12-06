@@ -8,10 +8,10 @@ an unread SoC withholds every plan, and that the eve of a Rouge day says so.
 
 import pytest
 
-pytest.importorskip("pytest_homeassistant_custom_component")
+pytest.importorskip("pytest_homeassistant")
 
 from homeassistant.core import callback
-from pytest_homeassistant_custom_component.common import MockConfigEntry
+from pytest_homeassistant.common import MockConfigEntry
 from test_router_setup import (
     BOOST,
     MIDDLE,
