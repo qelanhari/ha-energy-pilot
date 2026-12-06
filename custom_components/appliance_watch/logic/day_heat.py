@@ -20,6 +20,23 @@ before the night's reserve:
   up the difference. Past its two-hour hold the cycle is kept going on the
   battery until the tank is done, the battery is down to its reserve, or the
   deadline.
+* **At the best of the sun, not at its first glimmer.** A surplus that has
+  just crossed the heater's draw at 11:18 (6 Dec 2026) is a cloud away from
+  a deficit the battery pays. While the sky is not lagging its forecast, a
+  start waits for the latest window in which the sun alone carries the whole
+  run and still ends half an hour before the deadline; if the curve shows
+  none, for the window that nets the most. This holds for the brain's own
+  start on a measured surplus too. A full battery starts at once.
+* **Short cycles on the boost.** The signal commits the Atlantic to two
+  hours; its boost heats with no signal and stops within minutes of being
+  cut (3 Dec 2026: 6 min). For a top-up — the middle less than 3 °C short —
+  or when a signal cycle no longer fits before the deadline, the cycle runs
+  on the boost alone, for a length decided once at the start (30 min per
+  degree, 45 min at least), and the boost is cut once at its end or when
+  the tank is done. Never toggled in between: that aborts the compressor.
+  On this unit the boost runs the heat pump harder, not the element
+  (28 boosts, Oct-Dec 2026: element 0 W, heat pump 800-1 150 W on average,
+  1 320 W at most, against 600-700 W on the signal).
 * **Not too late.** A cycle that cannot end by the deadline does not start —
   half a heat would empty the battery for a lukewarm tank. The night's
   checkpoints stay the fallback. A full battery lifts this for the brain's
@@ -64,6 +81,21 @@ NEED_PER_C_KWH: float = 0.07
 # a tank at 52 °C for 54 then never got battery-assisted heat on a sunny
 # afternoon (6 Dec 2026); the base cost of a cycle already prices the hold.
 MIN_DELTA_C: float = 1.0
+# A planned start ends this long before the deadline, is searched on this
+# step, and is "now" within this slack.
+PLAN_MARGIN = timedelta(minutes=30)
+PLAN_STEP = timedelta(minutes=15)
+PLAN_SLACK = timedelta(minutes=15)
+# Short cycles on the boost. Below this distance to the target a signal
+# cycle would hold two hours for a top-up. Length: boosts watched Oct-Dec
+# 2026 gained 3 °C in 80-90 min, 5 °C in 60-130; shorter than 45 min they
+# moved the middle probe by 0.2-0.7 °C for 0.15-0.24 kWh — not worth a
+# compressor start. 45 min at the boost's draw is ~0.75 kWh.
+SHORT_BELOW_C: float = 3.0
+SHORT_PER_C = timedelta(minutes=30)
+SHORT_MIN = timedelta(minutes=45)
+# What the heat pump draws on the boost, on average over a cycle.
+BOOST_DRAW_W: float = 1000.0
 # Sun and battery must cover the heat by this much.
 SAFETY: float = 1.1
 # A cycle kept going on the battery stops when this little is left.
@@ -133,6 +165,8 @@ class DayHeat:
     capacity_kwh: float | None = None
     round_trip: float = DEFAULT_CHARGE_EFF * DEFAULT_DISCHARGE_EFF
     clim_w: float = 0.0
+    # The Atlantic's boost can be driven: short cycles are possible.
+    boost: bool = False
 
 
 def need_kwh(middle_c: float | None, target_c: float) -> float | None:
@@ -201,10 +235,101 @@ def _wait(reason: str) -> water_load.Decision:
     return water_load.Decision(False, False, reason, "wait")
 
 
+def _tracking(ctx: DayHeat) -> bool:
+    """The sky is not known to lag its forecast: the curve may be waited for."""
+    return ctx.sun_ratio is None or ctx.sun_ratio >= STEADY_MIN_RATIO
+
+
+def planned_start(sky: Sky, now: datetime, run: timedelta, deadline: datetime,
+                  thr: water_load.Thresholds, scale: float = 1.0
+                  ) -> tuple[datetime, bool] | None:
+    """When to start, and whether the sun alone carries the run from there.
+
+    The latest start whose every hour nets the heater's draw; failing that,
+    the one that nets the most (the latest of equals). None when no run ends
+    ``PLAN_MARGIN`` before the deadline.
+    """
+    # Now, then every quarter of the clock: a start that does not drift with
+    # the minute it is computed at.
+    starts, at = [], now
+    while at + run <= deadline - PLAN_MARGIN:
+        starts.append(at)
+        at = datetime.min.replace(tzinfo=at.tzinfo) + (
+            (at - datetime.min.replace(tzinfo=at.tzinfo)) // PLAN_STEP + 1) * PLAN_STEP
+    if not starts:
+        return None
+    alone = [at for at in starts if _carries(sky, at, run, thr, scale)]
+    if alone:
+        return alone[-1], True
+    return max(starts, key=lambda at: (round(net_kwh(sky, at, at + run, scale), 2), at)), False
+
+
+def _too_early(i: water_load.Inputs, thr: water_load.Thresholds, ctx: DayHeat,
+               sky: Sky | None, run: timedelta) -> water_load.Decision | None:
+    """A wait while a better window is coming; None when now is the time."""
+    if ctx.full or sky is None or not _tracking(ctx):
+        return None
+    plan = planned_start(sky, i.now, run, _deadline(i.now, ctx.deadline), thr, _scale(ctx))
+    if plan is None or plan[0] - i.now <= PLAN_SLACK:
+        return None
+    best, alone = plan
+    what = "soleil seul attendu" if alone else "meilleur du soleil attendu"
+    return _wait(f"{what} vers {best:%H:%M} — la batterie stocke")
+
+
+def short_run(i: water_load.Inputs, thr: water_load.Thresholds,
+              ctx: DayHeat) -> timedelta | None:
+    """Length of a short cycle on the boost, decided once; None when the
+    boost is not ours to drive, the tank asks too little, or 45 min no longer
+    fit before the deadline."""
+    if not ctx.boost or i.boost_currently_on or i.tank_middle_c is None:
+        return None
+    delta = thr.target_top_c - i.tank_middle_c
+    if delta < MIN_DELTA_C:
+        return None
+    run = min(max(SHORT_MIN, SHORT_PER_C * delta), _deadline(i.now, ctx.deadline) - i.now)
+    return run if run >= SHORT_MIN else None
+
+
+def _lever(i: water_load.Inputs, thr: water_load.Thresholds, ctx: DayHeat,
+           full_run: timedelta) -> tuple[bool, timedelta] | None:
+    """Short cycle on the boost, or the signal's full one; None if neither fits."""
+    fits = i.now + full_run <= _deadline(i.now, ctx.deadline)
+    short = short_run(i, thr, ctx)
+    small = (i.tank_middle_c is not None
+             and thr.target_top_c - i.tank_middle_c < SHORT_BELOW_C)
+    if short is not None and (small or not fits):
+        return True, short
+    return (False, full_run) if fits else None
+
+
+def _short(i: water_load.Inputs, run: timedelta, how: str) -> water_load.Decision:
+    end = i.now + run
+    return water_load.Decision(
+        i.signal_currently_on, True,
+        f"cycle court sur le boost jusqu'à {end:%H:%M} — {how}", "heat_solar",
+        boost_until=end)
+
+
+def _short_running(i: water_load.Inputs, thr: water_load.Thresholds) -> water_load.Decision:
+    """Our short cycle: held to its planned end or the target, then cut once."""
+    done = (i.tank_middle_c is not None and i.tank_middle_c >= thr.target_top_c
+            and i.heater_power_w < thr.heater_idle_threshold_w)
+    if i.boost_until is None or i.now >= i.boost_until or done:
+        return water_load.Decision(i.signal_currently_on, False,
+                                   "cycle court terminé — boost coupé", "wait")
+    return water_load.Decision(
+        i.signal_currently_on, True,
+        f"cycle court sur le boost jusqu'à {i.boost_until:%H:%M}", "heat_solar",
+        boost_until=i.boost_until)
+
+
 def decide(i: water_load.Inputs, thr: water_load.Thresholds, brain: water_load.Decision,
            ctx: DayHeat | None, sky: Sky | None, *, reserve_w: float = 0.0
            ) -> water_load.Decision:
     """The brain's decision, with the battery taken into account by day."""
+    if i.boost_until is not None and i.mode == water_load.MODE_AUTO:
+        return _short_running(i, thr)
     if ctx is None or i.mode != water_load.MODE_AUTO or i.is_hc:
         return brain
     if maybe_rouge(i.tempo_color):
@@ -214,18 +339,29 @@ def decide(i: water_load.Inputs, thr: water_load.Thresholds, brain: water_load.D
     if i.signal_currently_on:
         return _keep_going(i, thr, brain, ctx)
     if brain.signal_switch_on:
-        return _sun_start(i, thr, brain, ctx)
+        return _sun_start(i, thr, brain, ctx, sky)
     return _assisted_start(i, thr, brain, ctx, sky, reserve_w)
 
 
 def _sun_start(i: water_load.Inputs, thr: water_load.Thresholds,
-               brain: water_load.Decision, ctx: DayHeat) -> water_load.Decision:
-    """The brain starts on a measured surplus: only the deadline can object."""
-    hold = timedelta(minutes=thr.signal_min_hold_minutes)
-    if ctx.full or i.now + hold <= _deadline(i.now, ctx.deadline):
+               brain: water_load.Decision, ctx: DayHeat,
+               sky: Sky | None = None) -> water_load.Decision:
+    """The brain starts on a measured surplus: the deadline can object, and
+    a better window still to come."""
+    if ctx.full:
         return brain
-    return _wait(f"surplus trop tardif pour finir avant {ctx.deadline:%H:%M} — "
-                 "il va à la batterie")
+    lever = _lever(i, thr, ctx, timedelta(minutes=thr.signal_min_hold_minutes))
+    if lever is None:
+        return _wait(f"surplus trop tardif pour finir avant {ctx.deadline:%H:%M} — "
+                     "il va à la batterie")
+    short, run = lever
+    need = need_kwh(i.tank_middle_c, thr.target_top_c)
+    # Planned on the whole cycle, not on the hold: it ends on the sun too.
+    whole = run if short or need is None else run_time(need, thr)
+    early = _too_early(i, thr, ctx, sky, whole)
+    if early is not None:
+        return early
+    return _short(i, run, "surplus mesuré") if short else brain
 
 
 def _assisted_start(i: water_load.Inputs, thr: water_load.Thresholds,
@@ -234,25 +370,29 @@ def _assisted_start(i: water_load.Inputs, thr: water_load.Thresholds,
     need = need_kwh(i.tank_middle_c, thr.target_top_c)
     if need is None or not ctx.producing or ctx.usable_kwh is None or sky is None:
         return brain
-    run, deadline = run_time(need, thr), _deadline(i.now, ctx.deadline)
-    if i.now + run > deadline:
+    lever = _lever(i, thr, ctx, run_time(need, thr))
+    if lever is None:
+        hours = run_time(need, thr).total_seconds() / 3600
         return _wait(f"plus le temps de chauffer avant {ctx.deadline:%H:%M} "
-                     f"({run.total_seconds() / 3600:.1f} h) — heures creuses")
+                     f"({hours:.1f} h) — heures creuses")
     if reserve_w > 0:
         return _wait("une machine doit encore chauffer — pas d'appoint batterie")
-    scale = _scale(ctx)
-    if ctx.sun_steady and not ctx.full:
-        alone = sun_alone_start(sky, i.now, run, deadline, thr, scale)
-        if alone is not None:
-            return _wait(f"soleil seul attendu vers {alone:%H:%M} — la batterie stocke")
-    sun = net_kwh(sky, i.now, i.now + run, scale)
+    short, run = lever
+    early = _too_early(i, thr, ctx, sky, run)
+    if early is not None:
+        return early
+    if short:
+        need = BOOST_DRAW_W / 1000 * run.total_seconds() / 3600
+    sun = net_kwh(sky, i.now, i.now + run, _scale(ctx))
     if ctx.usable_kwh + sun < need * SAFETY:
         return _wait(f"soleil + batterie insuffisants ({ctx.usable_kwh:.1f} {sun:+.1f} kWh "
                      f"pour {need:.1f}) — la batterie stocke")
-    return water_load.Decision(
-        True, False,
-        f"soleil + batterie : {need:.1f} kWh, fin vers {i.now + run:%H:%M} "
-        f"(batterie {ctx.usable_kwh:.1f} kWh, ciel {sun:+.1f} kWh)", "heat_solar")
+    how = (f"soleil + batterie : {need:.1f} kWh "
+           f"(batterie {ctx.usable_kwh:.1f} kWh, ciel {sun:+.1f} kWh)")
+    if short:
+        return _short(i, run, how)
+    return water_load.Decision(True, False, f"{how}, fin vers {i.now + run:%H:%M}",
+                               "heat_solar")
 
 
 def _keep_going(i: water_load.Inputs, thr: water_load.Thresholds,
@@ -377,6 +517,8 @@ __all__ = [
     "decide",
     "lasts_the_peak",
     "need_kwh",
+    "planned_start",
+    "short_run",
     "net_kwh",
     "owed_kwh",
     "run_time",

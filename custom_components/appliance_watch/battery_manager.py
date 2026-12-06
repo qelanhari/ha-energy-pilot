@@ -39,6 +39,7 @@ from .const import (
     CONF_BATT_AC_IN,
     CONF_BATT_AC_OUT,
     CONF_BATT_AC_POWER_IN,
+    CONF_BOOST,
     CONF_BATT_AC_POWER_OUT,
     CONF_BATT_ALARMS,
     CONF_BATT_BALANCE_DAYS,
@@ -299,7 +300,8 @@ class BatteryManager:
                        capacity_kwh=usable_kwh(100.0, replace(self.base_spec(), ceiling_pct=100.0),
                                                self.memory.eff),
                        round_trip=self.memory.eff.round_trip,
-                       clim_w=self._clim_day_w() or 0.0)
+                       clim_w=self._clim_day_w() or 0.0,
+                       boost=bool(entry_value(self.entry, CONF_BOOST)))
         self.view = BatteryView(
             ac_w=self.power_w if self.measures_power else None,
             first=battery_first(local, self.router.tempo_today(), self._is_hc()),

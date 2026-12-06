@@ -13,6 +13,8 @@ pytest.importorskip("pytest_homeassistant_custom_component")
 from homeassistant.core import callback
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 from test_router_setup import (
+    BOOST,
+    MIDDLE,
     CONTACTOR,
     HC,
     ROUTER,
@@ -460,7 +462,8 @@ async def _day_curve(hass, monkeypatch, config, watts: float):
 async def test_the_heater_starts_on_sun_and_battery_when_the_surplus_alone_is_short(
         hass, noon, monkeypatch):
     await hass.config.async_set_time_zone("Europe/Paris")
-    sunny_noon(hass, export_w=50)               # 12:00 local, grid pinned
+    noon.move_to("2026-07-15 10:45:00+00:00")   # 3 h 29 from 12:58 end by 16:30
+    sunny_noon(hass, export_w=50)               # grid pinned
     battery_ok(hass, "60")                      # ~5.9 kWh above the floor
     ess_as_found(hass, pv_w=900)
     power(hass, AC_IN, -50)
@@ -478,3 +481,28 @@ async def test_the_heater_starts_on_sun_and_battery_when_the_surplus_alone_is_sh
     await run(hass, noon, minutes=1)
     assert CONTACTOR in [call.data["entity_id"] for call in turn_on]
     assert "soleil + batterie" in seen[0]["raison"]
+
+
+async def test_a_top_up_runs_on_the_boost_on_once_off_once(hass, noon, monkeypatch):
+    await hass.config.async_set_time_zone("Europe/Paris")
+    noon.move_to("2026-07-15 13:19:00+00:00")   # 15:19 local: an hour ends by 16:30
+    sunny_noon(hass, export_w=50)
+    hass.states.async_set(MIDDLE, "52")         # 2 °C short of 54: 60 min
+    battery_ok(hass, "60")
+    ess_as_found(hass, pv_w=900)
+    power(hass, AC_IN, -50)
+    power(hass, AC_OUT, -350)
+    turn_on, _, set_value = await with_time(hass)
+    entry = await _day_curve(hass, monkeypatch, DRIVEN | METERED, watts=900)
+    coordinator = hass.data[DOMAIN][entry.entry_id]
+    await coordinator.router.async_set_piloting(True)
+    await coordinator.battery.async_set_driving(True)
+
+    await run(hass, noon, minutes=12)           # 15:31
+    assert len(written(set_value, BOOST)) == 1 and written(set_value, BOOST)[0] > 0
+    assert CONTACTOR not in [call.data["entity_id"] for call in turn_on]
+    hass.states.async_set(BOOST, "1")
+    await run(hass, noon, minutes=50)           # still inside the hour
+    assert len(written(set_value, BOOST)) == 1
+    await run(hass, noon, minutes=15)           # past its planned end
+    assert written(set_value, BOOST)[1:] == [0.0]

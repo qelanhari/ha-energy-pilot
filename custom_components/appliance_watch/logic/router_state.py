@@ -81,6 +81,8 @@ class WaterMemory:
     last_switch_change_at: datetime | None = None
     switch_was_on: bool = False
     boost_requested: bool = False
+    # End of the short boost cycle under way, decided once at its start.
+    boost_until: datetime | None = None
     boosts_today: int = 0
     abundant_since: datetime | None = None
     last_meter_wh: float | None = None
@@ -271,6 +273,7 @@ def as_dict(memory: RouterMemory) -> dict[str, Any]:
             "last_switch_change_at": _iso(water.last_switch_change_at),
             "switch_was_on": water.switch_was_on,
             "boost_requested": water.boost_requested,
+            "boost_until": _iso(water.boost_until),
             "boosts_today": water.boosts_today,
             "last_meter_wh": water.last_meter_wh,
             "day": _iso(water.day),
@@ -316,6 +319,7 @@ def from_dict(data: dict[str, Any] | None) -> RouterMemory:
             last_switch_change_at=_when(water.get("last_switch_change_at")),
             switch_was_on=bool(water.get("switch_was_on", False)),
             boost_requested=bool(water.get("boost_requested", False)),
+            boost_until=_when(water.get("boost_until")),
             boosts_today=int(water.get("boosts_today", 0)),
             last_meter_wh=water.get("last_meter_wh"),
             day=_day(water.get("day")),

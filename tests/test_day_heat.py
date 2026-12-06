@@ -16,6 +16,8 @@ from logic.day_heat import (  # noqa: E402
     covers_the_peak,
     decide,
     need_kwh,
+    planned_start,
+    short_run,
     net_kwh,
     run_time,
     sun_alone_start,
@@ -54,6 +56,12 @@ def cold(base_inputs) -> water_load.Inputs:
                    signal_currently_on=False, signal_on_at=None)
 
 
+@pytest.fixture
+def due(cold) -> water_load.Inputs:
+    """13:00: the last start whose 3 h 29 end half an hour before 17:00."""
+    return replace(cold, now=at(13))
+
+
 WAIT = water_load.Decision(False, False, "HP · no surplus — wait", "wait")
 SUN = water_load.Decision(True, False, "HP · solar surplus covers heater", "heat_solar")
 
@@ -88,14 +96,14 @@ def test_an_hour_in_deficit_counts_against():
 # ----------------------------------------------------- sun and battery start
 
 
-def test_sun_and_battery_together_start_the_heater(cold, thr):
+def test_sun_and_battery_together_start_the_heater(due, thr):
     # 400 W of surplus never starts the brain; with 3 kWh stored it is enough.
-    decision = decide(cold, thr, WAIT, heat(), sky(400.0))
+    decision = decide(due, thr, WAIT, heat(), sky(400.0))
     assert (decision.signal_switch_on, decision.action) == (True, "heat_solar")
 
 
-def test_not_when_together_they_fall_short(cold, thr):
-    decision = decide(cold, thr, WAIT, heat(usable_kwh=0.5), sky(400.0))
+def test_not_when_together_they_fall_short(due, thr):
+    decision = decide(due, thr, WAIT, heat(usable_kwh=0.5), sky(400.0))
     assert not decision.signal_switch_on and "insuffisants" in decision.reason
 
 
@@ -104,10 +112,10 @@ def test_the_house_drawing_through_the_run_is_in_the_sum(cold, thr):
     assert not decide(cold, thr, WAIT, heat(usable_kwh=3.0), sky(-300.0)).signal_switch_on
 
 
-def test_a_sky_that_lags_its_forecast_is_scaled_down(cold, thr):
+def test_a_sky_that_lags_its_forecast_is_scaled_down(due, thr):
     generous = sky(400.0)
-    assert decide(cold, thr, WAIT, heat(usable_kwh=1.2), generous).signal_switch_on
-    assert not decide(cold, thr, WAIT, heat(usable_kwh=1.2, sun_ratio=0.3),
+    assert decide(due, thr, WAIT, heat(usable_kwh=1.2), generous).signal_switch_on
+    assert not decide(due, thr, WAIT, heat(usable_kwh=1.2, sun_ratio=0.3),
                       generous).signal_switch_on
 
 
@@ -165,8 +173,29 @@ def test_unless_the_battery_is_full_and_the_surplus_would_be_exported(cold, thr)
     assert decide(late, thr, SUN, heat(full=True), sky(1500.0)) is SUN
 
 
-def test_a_measured_surplus_in_time_starts_as_before(cold, thr):
-    assert decide(cold, thr, SUN, heat(), sky(1500.0)) is SUN
+def test_a_measured_surplus_in_time_starts_as_before(due, thr):
+    assert decide(due, thr, SUN, heat(), sky(1500.0)) is SUN
+
+
+def test_06_12_a_surplus_that_just_crossed_the_threshold_waits_for_the_peak(cold, thr):
+    """11:18, 850 W for a 650 W heater; the curve peaks at 13:00 and 14:00."""
+    bell = sky(300.0, h11=250.0, h12=600.0, h13=900.0, h14=900.0, h15=500.0)
+    morning = replace(cold, now=at(11, 18), tank_middle_c=52.0)
+    decision = decide(morning, thr, SUN, heat(), bell)
+    # No window carries 2 h 44 alone: the one that nets the most, on the quarter.
+    assert not decision.signal_switch_on
+    assert "meilleur du soleil attendu vers 12:15" in decision.reason
+
+
+def test_a_sky_lagging_its_forecast_is_not_waited_for(cold, thr):
+    bell = sky(300.0, h13=900.0, h14=900.0)
+    assert decide(cold, thr, SUN, heat(sun_ratio=0.5), bell) is SUN
+
+
+def test_with_no_hour_carrying_the_heater_the_start_is_where_the_sky_nets_most(thr):
+    low = sky(100.0, h12=500.0, h13=500.0)
+    start, alone = planned_start(low, at(10), timedelta(hours=2), at(17), thr)
+    assert (start, alone) == (at(12), False)
 
 
 # ----------------------------------------------------- waiting for sun alone
@@ -176,12 +205,13 @@ def test_a_steady_sun_about_to_carry_the_heater_is_waited_for(cold, thr):
     # 11:00, 400 W now; from 12:00 the curve nets 900 W until the evening.
     coming = sky(400.0, h12=900.0, h13=900.0, h14=900.0, h15=900.0, h16=900.0)
     decision = decide(cold, thr, WAIT, heat(sun_steady=True), coming)
-    assert not decision.signal_switch_on and "12:00" in decision.reason
+    # As late as it still ends half an hour before 17:00.
+    assert not decision.signal_switch_on and "soleil seul attendu vers 13:00" in decision.reason
 
 
-def test_an_unsteady_sun_is_not_waited_for(cold, thr):
+def test_a_sun_not_yet_watched_after_a_restart_is_waited_for_too(cold, thr):
     coming = sky(400.0, h12=900.0, h13=900.0, h14=900.0, h15=900.0, h16=900.0)
-    assert decide(cold, thr, WAIT, heat(sun_steady=False), coming).signal_switch_on
+    assert not decide(cold, thr, WAIT, heat(sun_steady=False), coming).signal_switch_on
 
 
 def test_a_full_battery_has_nothing_to_store_while_waiting(cold, thr):
@@ -193,7 +223,11 @@ def test_a_sun_coming_too_late_to_finish_is_not_waited_for(cold, thr):
     # 900 W only from 14:00: 3 h 29 from there passes 17:00.
     late = sky(400.0, h14=900.0, h15=900.0, h16=900.0)
     assert sun_alone_start(late, at(11), timedelta(hours=3.5), at(17), thr) is None
-    assert decide(cold, thr, WAIT, heat(sun_steady=True), late).signal_switch_on
+    decision = decide(cold, thr, WAIT, heat(sun_steady=True), late)
+    # Then the start that nets the most: the latest that still fits.
+    assert "meilleur du soleil attendu vers 13:00" in decision.reason
+    assert decide(replace(cold, now=at(13)), thr, WAIT, heat(sun_steady=True),
+                  late).signal_switch_on
 
 
 def test_the_wait_ends_when_the_forecast_degrades(cold, thr):
@@ -371,3 +405,100 @@ def test_on_rouge_a_cycle_past_its_hold_goes_on_only_if_the_evening_holds(rouge,
 
 def test_a_tank_two_degrees_short_is_worth_a_cycle():
     assert need_kwh(52.3, 54.5) == pytest.approx(1.6 + 0.07 * 2.2)
+
+
+# ------------------------------------------------- short cycles on the boost
+
+
+@pytest.fixture
+def nearly(cold) -> water_load.Inputs:
+    """15:30, the middle 2 °C short: a top-up, an hour on the boost — the
+    last that ends half an hour before 17:00."""
+    return replace(cold, now=at(15, 30), tank_middle_c=52.5)
+
+
+def boosted(**kw) -> DayHeat:
+    return heat(boost=True, **kw)
+
+
+def test_a_short_cycle_lasts_half_an_hour_per_degree_45_min_at_least(nearly, thr):
+    assert short_run(nearly, thr, boosted()) == timedelta(hours=1)
+    assert short_run(replace(nearly, tank_middle_c=53.4), thr, boosted()) == timedelta(minutes=45)
+
+
+def test_a_top_up_runs_on_the_boost_alone_for_a_length_decided_at_the_start(nearly, thr):
+    decision = decide(nearly, thr, WAIT, boosted(), sky(400.0))
+    assert (decision.signal_switch_on, decision.boost_mode_on) == (False, True)
+    assert decision.boost_until == at(16, 30)
+
+
+def test_a_measured_surplus_starts_a_top_up_on_the_boost_too(nearly, thr):
+    decision = decide(nearly, thr, SUN, boosted(), sky(1500.0))
+    assert (decision.signal_switch_on, decision.boost_until) == (False, at(16, 30))
+
+
+def test_without_a_boost_to_drive_the_signal_cycle_stands(cold, thr):
+    early = replace(cold, now=at(14), tank_middle_c=52.5)       # 2 h 32 end by 16:32
+    assert decide(early, thr, SUN, heat(), sky(1500.0)) is SUN
+
+
+def test_a_boost_somebody_else_set_is_not_taken_over(nearly, thr):
+    assert short_run(replace(nearly, boost_currently_on=True), thr, boosted()) is None
+
+
+def test_a_cold_tank_keeps_the_signal_cycle(due, thr):
+    decision = decide(due, thr, WAIT, boosted(), sky(400.0))
+    assert decision.signal_switch_on and decision.boost_until is None
+
+
+def test_too_late_for_a_signal_cycle_the_boost_heats_until_the_deadline(cold, thr):
+    late = replace(cold, now=at(15, 30))
+    decision = decide(late, thr, WAIT, boosted(usable_kwh=6.0), sky(400.0))
+    assert (decision.signal_switch_on, decision.boost_until) == (False, at(17))
+
+
+def test_less_than_45_minutes_before_the_deadline_nothing_starts(cold, thr):
+    decision = decide(replace(cold, now=at(16, 30)), thr, WAIT, boosted(), sky(400.0))
+    assert not decision.boost_mode_on and "plus le temps" in decision.reason
+
+
+def test_the_battery_must_cover_the_boost_s_draw(nearly, thr):
+    # An hour at 1 kW with the margin, a 300 W deficit: 1.4 kWh wanted.
+    decision = decide(nearly, thr, WAIT, boosted(usable_kwh=1.0), sky(-300.0))
+    assert not decision.boost_mode_on and "insuffisants" in decision.reason
+
+
+def test_a_short_cycle_is_held_to_its_end_whatever_the_brain_or_the_sky_say(nearly, thr):
+    running = replace(nearly, now=at(15, 40), boost_until=at(16), boost_currently_on=True,
+                      heater_power_w=1100.0)
+    decision = decide(running, thr, WAIT, boosted(usable_kwh=0.0, sun_ratio=0.1), sky(-500.0))
+    assert (decision.boost_mode_on, decision.boost_until) == (True, at(16))
+
+
+def test_it_is_held_without_the_battery_s_side_too(nearly, thr):
+    running = replace(nearly, now=at(15, 40), boost_until=at(16), boost_currently_on=True)
+    assert decide(running, thr, WAIT, None, None).boost_mode_on
+
+
+def test_the_boost_is_cut_at_the_planned_end(nearly, thr):
+    over = replace(nearly, now=at(16), boost_until=at(16), boost_currently_on=True,
+                   heater_power_w=1100.0)
+    decision = decide(over, thr, WAIT, boosted(), sky(400.0))
+    assert (decision.boost_mode_on, decision.boost_until) == (False, None)
+
+
+def test_or_as_soon_as_the_tank_is_done_and_the_heat_pump_idle(nearly, thr):
+    done = replace(nearly, now=at(15, 30), boost_until=at(16), boost_currently_on=True,
+                   tank_middle_c=54.6, heater_power_w=5.0)
+    assert not decide(done, thr, WAIT, boosted(), sky(400.0)).boost_mode_on
+
+
+def test_a_tank_at_target_still_drawing_is_left_to_finish(nearly, thr):
+    hot = replace(nearly, now=at(15, 30), boost_until=at(16), boost_currently_on=True,
+                  tank_middle_c=54.6, heater_power_w=900.0)
+    assert decide(hot, thr, WAIT, boosted(), sky(400.0)).boost_mode_on
+
+
+def test_a_top_up_waits_for_its_window_like_any_start(nearly, thr):
+    decision = decide(replace(nearly, now=at(11)), thr, WAIT, boosted(), sky(400.0))
+    assert not decision.boost_mode_on and "15:30" in decision.reason

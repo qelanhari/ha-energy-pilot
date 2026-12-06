@@ -421,11 +421,15 @@ purpose:
 **Hot water by day, done by 17:00** (`logic/day_heat.py`, with the switch on).
 The evening's hot water comes before the night's reserve.
 
-1. *Sun alone if it is coming.* While the panels track the forecast (20 min
-   at ≥ 70 % of the bias-corrected curve, swinging ≤ 40 %) and the curve shows
-   an hour from which the surplus carries the heater for the whole cycle and
-   ends by 17:00, nothing starts: the battery stores. A full battery (at its
-   ceiling) has nothing to store and is not made to wait.
+1. *At the best of the sun.* While the sky is not lagging its forecast
+   (≥ 70 % of the bias-corrected curve, or not watched yet), a start waits
+   for the **latest** quarter-hour from which the sun alone carries the whole
+   cycle and still ends by 16:30; if the curve shows none, for the start that
+   nets the most. Until then the battery stores. This holds for the brain's
+   own start on a measured surplus too: on 6 Dec 2026 it closed the contactor
+   at 11:18 on a surplus that had just crossed 850 W. A full battery (at its
+   ceiling) has nothing to store and is not made to wait; a lagging sky is
+   not waited for.
 2. *Sun and battery otherwise.* As soon as `usable battery + Σ(sun − house)`
    over the run covers the heat × 1.1, the heater starts and the battery makes
    up the difference; past the two-hour hold the cycle finishes on the battery
@@ -435,6 +439,17 @@ The evening's hot water comes before the night's reserve.
 3. *Not too late.* A cycle that cannot end by 17:00 does not start, on the
    battery or on a measured surplus (which then goes to the battery) — unless
    the battery is full. The night's checkpoints remain the fallback.
+
+4. *Short cycles on the boost.* The signal commits the Atlantic to two
+   hours; its boost heats with no signal and stops within minutes of being
+   cut. For a top-up (middle less than 3 °C short) or when a signal cycle no
+   longer fits before 17:00, the router turns the boost on **once**, for a
+   length decided at the start — 30 min per degree, 45 min at least, 17:00 at
+   most — and off **once**, at that end or when the tank is done and the heat
+   pump idle. Never toggled in between (the compressor aborts), never a boost
+   somebody else set. Measured on this unit over 28 boosts (Oct-Dec 2026):
+   the element stays at 0 W, the heat pump draws 800-1 150 W on average and
+   up to 1 320 W, against 600-700 W on the signal — the plan counts 1 kW.
 
 Never on an unread day, never while a machine still has to heat (its draw is
 not in the sum), never below 1 °C of need.

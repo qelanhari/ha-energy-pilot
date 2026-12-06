@@ -361,6 +361,7 @@ class SolarRouter:
             signal_on_at=memory.signal_on_at, signal_currently_on=contactor_on,
             boost_currently_on=boost, boosts_today=memory.boosts_today,
             abundant_surplus_minutes=memory.abundant_minutes(local, abundant),
+            boost_until=memory.boost_until,
         )
 
     def _pool_inputs(self, now: datetime, smoothed: float, speed: int,
@@ -411,10 +412,13 @@ class SolarRouter:
         # In our cycle, or asked for by hand, the boost follows the decision.
         # Out of it, the boost we set is cancelled: the Atlantic would go on
         # heating on its own, on the grid.
-        if actual or wanted or memory.mode == water_load.MODE_BOOST:
+        # A short cycle is the boost alone: on once, off once (see day_heat).
+        if (actual or wanted or memory.mode == water_load.MODE_BOOST
+                or decision.boost_until is not None):
             await self._drive_boost(decision.boost_mode_on, decision.reason)
         else:
             await self._drive_boost(False, "fin de la chauffe du routeur")
+        memory.boost_until = decision.boost_until if memory.boost_requested else None
 
     async def _drive_boost(self, boost: bool, reason: str) -> None:
         """Turn our boost on or off; never cancel one somebody else set."""

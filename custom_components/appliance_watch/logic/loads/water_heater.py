@@ -61,6 +61,8 @@ MANUAL_MODES: frozenset[str] = frozenset({MODE_OFF, MODE_BOOST, MODE_HC_ONLY, MO
 # (`heater_nominal_w`) so it can be tuned to the actual appliance. The
 # Atlantic DHWP heat pump typically draws ~650 W, not the 800 W nameplate.
 HEATER_NOMINAL_W: float = 800.0
+# ROUTEUR: figures shown in a reason are rounded to this.
+REASON_STEP_W: float = 100.0
 
 
 @dataclass(frozen=True)
@@ -90,6 +92,8 @@ class Inputs:
     # the house draws each hour. None without a curve: the totals above decide.
     solar_usable_hold_kwh: float | None = None      # sun for the heater over a 2 h hold from now
     solar_usable_tomorrow_kwh: float | None = None  # sun for the heater tomorrow
+    # ROUTEUR: end of the short boost cycle the router started, if one runs.
+    boost_until: datetime | None = None
 
 
 @dataclass(frozen=True)
@@ -193,6 +197,8 @@ class Decision:
     boost_mode_on: bool           # 55°C target (True) vs 54°C eco (False); responsive
     reason: str
     action: str                  # "wait" / "heat_solar" / "heat_hc" / "boost" / "hard_floor"
+    # ROUTEUR: set on a short cycle run on the boost alone (see day_heat).
+    boost_until: datetime | None = None
 
 
 # Legacy alias for backwards compat in callers that only check on/off:
@@ -586,11 +592,11 @@ def _decide_impl(i: Inputs, thr: Thresholds) -> Decision:
 
     # Rouge peak — above every remaining automatic branch.
     if _rouge_hp_locked(i, thr):
-        return Decision(
-            False, False,
-            "Rouge HP · aucune charge pilotée sur le réseau",
-            "wait",
-        )
+        # ROUTEUR: an unread colour is not announced as Rouge (seen for a
+        # moment after every restart, on Bleu days too).
+        why = ("Rouge HP" if is_rouge(i.tempo_color)
+               else "couleur Tempo inconnue, traitée comme Rouge")
+        return Decision(False, False, f"{why} · aucune charge pilotée sur le réseau", "wait")
 
     if i.mode == MODE_HC_ONLY:
         on = i.is_hc and i.energy_needed_kwh > 0
@@ -712,6 +718,8 @@ def _decide_impl(i: Inputs, thr: Thresholds) -> Decision:
         )
 
     wanted_w = thr.heater_nominal_w + thr.surplus_safety_margin_w
+    # Rounded: a reason that moves with every watt is a recorder row a tick.
+    surplus_w = round(max(0.0, -i.grid_smooth_w) / REASON_STEP_W) * REASON_STEP_W
     return Decision(False, False,
-                    f"HP · surplus {max(0.0, -i.grid_smooth_w):.0f} W < {wanted_w:.0f} W — wait",
+                    f"HP · surplus ~{surplus_w:.0f} W < {wanted_w:.0f} W — wait",
                     "wait")

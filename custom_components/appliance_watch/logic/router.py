@@ -218,7 +218,9 @@ def route(
     # What the heater will actually add to the meter, if it runs. When it is
     # already drawing, it is in the reading and claims nothing more.
     claimed = 0.0
-    if water.signal_switch_on:
+    if water.boost_until is not None:
+        claimed = max(0.0, day_heat.BOOST_DRAW_W - water_inputs.heater_power_w)
+    elif water.signal_switch_on:
         claimed = max(0.0, water_thr.heater_nominal_w - water_inputs.heater_power_w)
 
     pool_grid = grid_smooth_w + claimed
@@ -229,7 +231,8 @@ def route(
         pool_need.Context(
             full=battery_full, heat=heat, sky=sky,
             heater_kwh=day_heat.owed_kwh(water_inputs, water_thr, heat) if heat else 0.0,
-            heater_busy=water.signal_switch_on or water_inputs.signal_currently_on,
+            heater_busy=(water.signal_switch_on or water_inputs.signal_currently_on
+                         or water.boost_until is not None),
             machine_busy=reserve > 0 or any(has_priority(item) for item in running)))
 
     return Allocation(
