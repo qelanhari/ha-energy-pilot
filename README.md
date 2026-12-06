@@ -503,9 +503,11 @@ the **GX's clock**: check its time zone. Two orders use it, never mixed:
 * `grid_charge` — **the eve of a Rouge day.** A kWh bought tonight off-peak
   and given back tomorrow on peak is worth
   `round trip × HP(tomorrow) − HC(tonight)`: +0.47 €/kWh before a Rouge day,
-  +0.03 before a Blanc, nothing before a Bleu. The bar is 0.10 €/kWh. The
-  target is what tomorrow's peak hours (06:00-22:00) will ask beyond the sun —
-  the ceiling while the clim is not learned or the forecast is missing.
+  +0.03 before a Blanc, nothing before a Bleu. The bar is 0.10 €/kWh. Before
+  a Rouge day the target is always 100 % (owner's rule, 6 Dec 2026), whatever
+  the forecast; otherwise it is what tomorrow's peak hours (06:00-22:00) will
+  ask beyond the sun — the ceiling while the clim is not learned or the
+  forecast is missing.
 * `balance_charge` — **a full charge when the cells ask for it.** Not on a
   fixed rhythm: when the spread between cells (max − min), read above 95 %
   where LFP cells show it, passes **30 mV** — they sit at 13 mV at rest

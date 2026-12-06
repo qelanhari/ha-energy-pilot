@@ -119,7 +119,11 @@ def plan(i: PlanInputs, spec: BatterySpec, eff: Efficiency,
 def _grid_charge(i: PlanInputs, soc: float, spec: BatterySpec, eff: Efficiency,
                  gain: float) -> BatteryOrder:
     tomorrow = (i.now - timedelta(hours=6)).date() + timedelta(days=1)
-    if i.sky is None:
+    if is_rouge(i.tomorrow):
+        # The owner's rule: always full before Rouge, whatever the forecast.
+        target = target_soc(spec.capacity_kwh, spec, eff)
+        why = "toujours pleine avant un Rouge"
+    elif i.sky is None:
         target = target_soc(spec.capacity_kwh, spec, eff)
         why = "pas de prévision solaire : plafond"
     elif i.clim_day_w is None:

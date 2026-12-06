@@ -92,8 +92,14 @@ def test_an_unhealthy_or_unread_battery_does_nothing(kw):
     assert plan(_inputs(**kw), SPEC, EFF).mode == AUTO
 
 
-def test_already_enough_does_nothing():
-    assert plan(_inputs(soc_pct=95.0), SPEC, EFF).mode == AUTO
+def test_already_full_does_nothing():
+    assert plan(_inputs(soc_pct=100.0), SPEC, EFF).mode == AUTO
+
+
+def test_before_rouge_it_is_always_full_even_with_a_small_need():
+    """06/12: the owner wants 100 % on every Rouge eve, forecast or not."""
+    order = plan(_inputs(sky=_sky(5000.0)), SPEC, EFF)
+    assert (order.mode, order.soc_pct) == (GRID_CHARGE, 100.0)
 
 
 def test_an_unlearned_clim_aims_at_the_ceiling_which_is_full_before_rouge():
