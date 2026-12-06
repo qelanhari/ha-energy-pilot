@@ -238,7 +238,10 @@ the same grid meter and claimed the same surplus. One smoothed grid
   not guaranteed. On the eve of a Rouge day, it fills the tank with boost
   below 53 °C. Never heats on peak-hour grid. A Tempo colour that cannot be
   read (RTE's `inconnu`, `unavailable`) counts as Rouge for every rule that
-  could spend a peak hour, the washer's included — never as Bleu.
+  could spend a peak hour, the washer's included — never as Bleu. A night
+  start that would pass the 12 kVA subscription (meter + 1.2 kW > 11 kW:
+  car, battery charge, clim) is held back and retried until 04:00; a cycle
+  under way is never cut for it.
 - **Pool pump**: the `pool_pump` brain; the season follows the water
   temperature, the warmth gate reads the water only, and the pump's relay
   (Shelly 1PM) off means the speed is left alone. Winter still filters two

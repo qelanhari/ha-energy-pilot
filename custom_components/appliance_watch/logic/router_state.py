@@ -83,6 +83,9 @@ class WaterMemory:
     boost_requested: bool = False
     # End of the short boost cycle under way, decided once at its start.
     boost_until: datetime | None = None
+    # A night start held back by the subscription (not persisted: a restart
+    # meets the checkpoints afresh).
+    hc_deferred: water_load.Decision | None = None
     boosts_today: int = 0
     abundant_since: datetime | None = None
     last_meter_wh: float | None = None

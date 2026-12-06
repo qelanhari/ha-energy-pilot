@@ -265,6 +265,7 @@ class SolarRouter:
                                 heat=battery.day_heat, sky=self.sky,
                                 battery_full=battery.full, grid_now_w=seen_now)
         self.memory.pool.season = self.allocation.pool.season
+        self.memory.water.hc_deferred = self.allocation.water.deferred
         # The skim request is spent once read, granted or not.
         self.memory.pool.skim_requested = False
         self.running_reserves = [f"{item.name}: {item.reserve_w:.0f} W" for item in running]
@@ -362,6 +363,7 @@ class SolarRouter:
             boost_currently_on=boost, boosts_today=memory.boosts_today,
             abundant_surplus_minutes=memory.abundant_minutes(local, abundant),
             boost_until=memory.boost_until,
+            grid_import_w=grid_raw, hc_deferred=memory.hc_deferred,
         )
 
     def _pool_inputs(self, now: datetime, smoothed: float, speed: int,

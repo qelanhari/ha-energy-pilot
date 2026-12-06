@@ -1070,3 +1070,53 @@ class TestDailyBoost:
         # heater off: grid + 800 < -1200 ⇔ grid < -2000.
         assert abundant_surplus_for_boost(-2100.0, 0.0, thr) is True
         assert abundant_surplus_for_boost(-1900.0, 0.0, thr) is False
+
+
+# ----------------------------------------------------------------------------
+# ROUTEUR: the 12 kVA subscription
+# ----------------------------------------------------------------------------
+
+
+class TestSubscription:
+    """06/12: a night cycle must not start on a meter already near 12 kVA
+    (car, battery charge, clim)."""
+
+    @staticmethod
+    def _night(base_inputs, hour, minute=0, **kw):
+        t = base_inputs.now.replace(hour=hour, minute=minute, second=0, microsecond=0)
+        base = dict(now=t, is_hc=True, tank_middle_c=41.0, energy_needed_kwh=2.0,
+                    forecast_tomorrow_kwh=25.0)
+        base.update(kw)
+        return replace(base_inputs, **base)
+
+    def test_a_crowded_meter_holds_the_start_back(self, base_inputs, thr):
+        d = decide(self._night(base_inputs, 1, grid_import_w=10500.0), thr)
+        assert (d.signal_switch_on, d.deferred is not None) == (False, True)
+
+    def test_room_left_lets_it_start(self, base_inputs, thr):
+        assert decide(self._night(base_inputs, 1, grid_import_w=6000.0), thr).signal_switch_on
+
+    def test_an_unread_meter_does_not_block(self, base_inputs, thr):
+        assert decide(self._night(base_inputs, 1, grid_import_w=None), thr).signal_switch_on
+
+    def test_the_held_start_goes_once_room_returns(self, base_inputs, thr):
+        held = decide(self._night(base_inputs, 1, grid_import_w=10500.0), thr).deferred
+        d = decide(self._night(base_inputs, 2, 10, grid_import_w=5000.0, hc_deferred=held), thr)
+        assert d.signal_switch_on is True
+
+    def test_still_crowded_it_stays_held(self, base_inputs, thr):
+        held = decide(self._night(base_inputs, 1, grid_import_w=10500.0), thr).deferred
+        d = decide(self._night(base_inputs, 2, 10, grid_import_w=10500.0, hc_deferred=held), thr)
+        assert d.deferred == held
+
+    def test_past_04h00_a_held_start_is_dropped(self, base_inputs, thr):
+        held = decide(self._night(base_inputs, 1, grid_import_w=10500.0), thr).deferred
+        d = decide(self._night(base_inputs, 4, 10, grid_import_w=2000.0, hc_deferred=held), thr)
+        assert d.signal_switch_on is False
+
+    def test_a_held_start_from_22h30_may_go_after_midnight(self, base_inputs, thr):
+        held = decide(self._night(base_inputs, 22, 30, tank_middle_c=30.0,
+                                  energy_needed_kwh=5.0, grid_import_w=10500.0), thr).deferred
+        assert held is not None
+        d = decide(self._night(base_inputs, 0, 40, grid_import_w=3000.0, hc_deferred=held), thr)
+        assert d.signal_switch_on is True

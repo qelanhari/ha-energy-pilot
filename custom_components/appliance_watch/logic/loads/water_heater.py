@@ -16,7 +16,9 @@ Priority chain (top wins):
    tank-middle below the comfort floor, or below the main floor when
    tomorrow's sun is not guaranteed, OR poor tomorrow forecast OR very cold
    outdoor; 03:30 projects the tank to HC end with the same two floors. Outside the checkpoints, never
-   start a HC cycle.
+   start a HC cycle. A start that would pass the 12 kVA subscription
+   (meter + heater > `subscription_limit_w`) is held back and retried until
+   `hc_defer_latest` (04:00); a cycle under way is never cut for it.
 4. HP window (sunny day, not Rouge) — ON if:
      - smoothed grid surplus covers heater consumption with margin, AND
      - forecast says today's PV will comfortably cover remaining need
@@ -94,6 +96,11 @@ class Inputs:
     solar_usable_tomorrow_kwh: float | None = None  # sun for the heater tomorrow
     # ROUTEUR: end of the short boost cycle the router started, if one runs.
     boost_until: datetime | None = None
+    # ROUTEUR: what the grid meter draws right now (battery charge, car,
+    # clim included), and a night start held back for lack of room under
+    # the subscription. None: unread, or nothing held back.
+    grid_import_w: float | None = None
+    hc_deferred: "Decision | None" = None
 
 
 @dataclass(frozen=True)
@@ -189,6 +196,13 @@ class Thresholds:
     # at least this share of it — the same "half the cycle from the sun" the
     # washer's solar start settles for when nothing better is coming.
     hold_solar_share: float = 0.5
+    # ROUTEUR: the 12 kVA subscription. A night cycle does not start when the
+    # meter plus the heater would pass this (real power, 1 kVA kept for the
+    # power factor and the clim's starts); it is retried until
+    # hc_defer_latest, so that its 2 h still end in off-peak hours.
+    subscription_limit_w: float = 11000.0
+    heater_start_w: float = 1200.0
+    hc_defer_latest: time = time(4, 0)
 
 
 @dataclass(frozen=True)
@@ -199,6 +213,8 @@ class Decision:
     action: str                  # "wait" / "heat_solar" / "heat_hc" / "boost" / "hard_floor"
     # ROUTEUR: set on a short cycle run on the boost alone (see day_heat).
     boost_until: datetime | None = None
+    # ROUTEUR: a night start held back by the subscription, to retry.
+    deferred: "Decision | None" = None
 
 
 # Legacy alias for backwards compat in callers that only check on/off:
@@ -390,6 +406,34 @@ def _rouge_eve_fill(i: Inputs, thr: Thresholds, mid: float,
         f"boost {thr.boost_target_c:.0f}°C",
         "heat_hc",
     )
+
+
+def _room_for_heater(i: Inputs, thr: Thresholds) -> bool:
+    """Whether the heater fits under the subscription. Unread: it does."""
+    return (i.grid_import_w is None
+            or i.grid_import_w + thr.heater_start_w <= thr.subscription_limit_w)
+
+
+def _deferral_open(now_t: time, thr: Thresholds) -> bool:
+    """From the evening to hc_defer_latest, across midnight."""
+    return now_t >= time(12, 0) or now_t < thr.hc_defer_latest
+
+
+def _hc_start(i: Inputs, thr: Thresholds) -> Decision | None:
+    """The HC checkpoint's decision, or the one held back earlier tonight,
+    unless the subscription has no room for it yet."""
+    action = _hc_checkpoint_action(i, thr)
+    if action is None and i.hc_deferred is not None and _deferral_open(i.now.time(), thr):
+        action = i.hc_deferred
+    if (action is None or not action.signal_switch_on or i.signal_currently_on
+            or _room_for_heater(i, thr)):
+        return action
+    return Decision(
+        False, False,
+        f"abonnement : réseau {i.grid_import_w:.0f} W + chauffe-eau "
+        f"{thr.heater_start_w:.0f} W > {thr.subscription_limit_w:.0f} W — départ reporté "
+        f"(au plus tard {thr.hc_defer_latest:%H:%M})",
+        "wait", deferred=action)
 
 
 def _hc_checkpoint_action(i: Inputs, thr: Thresholds) -> Decision | None:
@@ -670,7 +714,7 @@ def _decide_impl(i: Inputs, thr: Thresholds) -> Decision:
     # before morning use. Pushing the main checkpoint to 01:00 puts the
     # cycle end at 03:00 — minimal cooldown before 06:00.
     if i.is_hc:
-        action = _hc_checkpoint_action(i, thr)
+        action = _hc_start(i, thr)
         if action is not None:
             return action
         if i.energy_needed_kwh > 0:
