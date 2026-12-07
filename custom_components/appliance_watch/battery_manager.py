@@ -96,7 +96,7 @@ from .logic.battery_control import (
     WriteBudget,
     battery_first,
     bounded,
-    latest_start,
+    charge_start,
     needs_write,
     slot_minutes,
     slot_wanted,
@@ -213,11 +213,11 @@ class BatteryManager:
             self.entry, CONF_ESS_CHARGE_W, ChargeRate().bulk_w)))
 
     def charge_start(self, local: datetime) -> datetime | None:
-        """When tonight's charge must begin to end at 05:55; None without one."""
+        """When tonight's charge begins (22:00 below the target); None without one."""
         order, soc = self.order, self.soc_pct
         if order is None or order.mode not in CHARGE_MODES or order.soc_pct is None or soc is None:
             return None
-        return latest_start(local, soc, order.soc_pct, self.base_spec(), self.memory.eff,
+        return charge_start(local, soc, order.soc_pct, self.base_spec(), self.memory.eff,
                             self.charge_rate())
 
     # --------------------------------------------------------- persistence

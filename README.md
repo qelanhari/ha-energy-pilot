@@ -493,7 +493,10 @@ The relaxed value is written back when the switch goes off, the integration
 unloads or Home Assistant stops; after a crash, what stays is at most 100 W.
 
 **The charge slot** — one scheduled-charge slot of the GX, to a SoC, ending
-at **05:55** and starting **as late as that allows**: the energy missing, at
+at **05:55**. Below its target the battery is **held from 22:00**: the slot
+starts with off-peak, since a kWh it gave the house first would be bought back
+at the same price, minus the round trip. At or above its target, it starts
+**as late as that allows**: the energy missing, at
 3 kW below 95 % and 1 kW above (the BMS tapers; conservative, not learned
 yet — set the option to the GX's charge limit if it is lower), × 1.15,
 + 15 min, never before 22:00. A target of 100 % aims an hour earlier

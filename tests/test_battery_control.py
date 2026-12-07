@@ -318,3 +318,19 @@ def test_full_charge_keeps_an_hour_to_balance() -> None:
     from logic.battery_control import BALANCE_HOLD
     assert latest_start(at(1), 60, 100, SPEC, EFF) == \
         at(5, 55) - BALANCE_HOLD - charge_time(60, 100, SPEC, EFF)
+
+
+def test_below_its_target_the_charge_starts_at_off_peak() -> None:
+    # A kWh given to the house first would be bought back, minus the round trip.
+    from logic.battery_control import charge_start
+    assert charge_start(at(18), 80, 100, SPEC, EFF) == at(22)
+
+
+def test_after_midnight_off_peak_began_yesterday() -> None:
+    from logic.battery_control import charge_start
+    assert charge_start(at(1), 80, 100, SPEC, EFF) == at(22) - timedelta(days=1)
+
+
+def test_at_its_target_the_charge_waits_as_late_as_it_can() -> None:
+    from logic.battery_control import charge_start
+    assert charge_start(at(23), 90, 90, SPEC, EFF) == latest_start(at(23), 90, 90, SPEC, EFF)

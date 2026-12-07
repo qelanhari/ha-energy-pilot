@@ -14,9 +14,10 @@ is a write to the GX's settings: the panels must hold their level before the
 rule follows them, two writes are kept apart, and a day has a quota.
 
 **The charge slot.** The GX's own scheduled charge, to a SoC, ending at
-05:55 — and starting as late as that allows: what is missing, at a
-conservative charge power, plus a margin. Armed at that moment (the SoC
-still moves until then, so the start is not written in advance), left alone
+05:55 — and starting at 22:00 when the battery is below its target: a kWh
+it gives the house before the charge is bought back off-peak at the same
+price, minus the round trip (07/12). Above its target, as late as the
+missing energy allows. Armed at that moment, left alone
 through the rest of the night — charged, the battery must be *held* until
 the peak, and the slot is what holds it — and disarmed by day. If Home
 Assistant dies once it is armed, the GX ends the charge by itself, at its
@@ -92,6 +93,21 @@ def slot_end(now: datetime) -> datetime:
     return end if now < end else end + timedelta(days=1)
 
 
+def off_peak_start(now: datetime) -> datetime:
+    """The 22:00 this night begins at."""
+    return (slot_end(now) - timedelta(days=1)).replace(hour=PEAK_END.hour, minute=0)
+
+
+def charge_start(now: datetime, soc_pct: float, target_pct: float, spec: BatterySpec,
+                 eff: Efficiency, rate: ChargeRate = ChargeRate()) -> datetime:
+    """Off-peak's first minute while below the target: the battery is then
+    held rather than discharged into the house and bought back. Otherwise
+    ``latest_start``."""
+    if soc_pct < target_pct:
+        return off_peak_start(now)
+    return latest_start(now, soc_pct, target_pct, spec, eff, rate)
+
+
 def latest_start(now: datetime, soc_pct: float, target_pct: float, spec: BatterySpec,
                  eff: Efficiency, rate: ChargeRate = ChargeRate()) -> datetime:
     """When the charge must begin to end at 05:55; never before off-peak.
@@ -102,8 +118,7 @@ def latest_start(now: datetime, soc_pct: float, target_pct: float, spec: Battery
     end = slot_end(now)
     if target_pct >= 100:
         end -= BALANCE_HOLD
-    off_peak = (slot_end(now) - timedelta(days=1)).replace(hour=PEAK_END.hour, minute=0)
-    return max(end - charge_time(soc_pct, target_pct, spec, eff, rate), off_peak)
+    return max(end - charge_time(soc_pct, target_pct, spec, eff, rate), off_peak_start(now))
 
 
 @dataclass(frozen=True)
@@ -297,7 +312,9 @@ __all__ = [
     "ChargeRate",
     "BALANCE_HOLD",
     "SLOT_END",
+    "charge_start",
     "charge_time",
+    "off_peak_start",
     "latest_start",
     "slot_end",
     "slot_minutes",
