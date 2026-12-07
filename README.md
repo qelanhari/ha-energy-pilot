@@ -467,6 +467,10 @@ tonight. It starts (still to end by 17:00) only if:
   hour by hour from what it holds above the floor, the sky less the house
   profile, the clim and the heater; a surplus stored again counts at the
   learned round trip and up to what the battery can hold, every draw × 1.1.
+  Not before the best window of the curve, as on other days: a run that fits
+  later before 17:00 waits for it, the battery kept for the evening. The
+  clim counts at its learned draw for the outdoor temperature, never below
+  its measured draw of the last half hour (an unlearned model is not 0 W).
 
 Otherwise nothing by day: the eve's off-peak fill remains the plan. A cycle
 past its hold goes on under the same test.

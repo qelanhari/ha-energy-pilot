@@ -501,6 +501,11 @@ def _rouge(i: water_load.Inputs, thr: water_load.Thresholds, brain: water_load.D
     if _sun_alone_now(i, thr, ctx, sky, run):
         return water_load.Decision(
             True, False, f"Rouge · 100 % solaire, fin vers {i.now + run:%H:%M}", "heat_solar")
+    # The deadline is 17:00: a better window still to come is waited for, the
+    # battery kept for the evening (07/12: started at 10:00 on the battery).
+    early = _too_early(i, thr, ctx, sky, run)
+    if early is not None:
+        return _wait(f"Rouge · {early.reason}")
     if covers_the_peak(sky, i.now, run, ctx, thr):
         return water_load.Decision(
             True, False,

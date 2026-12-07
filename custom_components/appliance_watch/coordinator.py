@@ -221,6 +221,8 @@ class ApplianceCoordinator(DataUpdateCoordinator[dict[str, WatcherState]]):
 
     async def async_teardown(self) -> None:
         await self.battery.async_release()
+        await self.battery.async_flush()
+        await self.router.async_flush()
         self.indicator.teardown()
         while self._unsubscribe:
             self._unsubscribe.pop()()

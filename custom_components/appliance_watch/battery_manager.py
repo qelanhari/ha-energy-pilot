@@ -102,7 +102,15 @@ from .logic.battery_control import (
     slot_wanted,
     wanted_setpoint,
 )
-from .logic.climate_model import ClimModel, mode_of, model_as_dict, model_from_dict
+from .logic.climate_model import (
+    RECENT_TAU_S,
+    ClimModel,
+    clim_floor,
+    mode_of,
+    model_as_dict,
+    model_from_dict,
+    smooth,
+)
 from .logic.day_heat import DayHeat, SunSteadiness
 from .logic.energy_plan import CHARGE_MODES, BatteryOrder, PlanInputs, plan
 from .logic.night_need import NightNeed, night_need
@@ -133,6 +141,7 @@ class BatteryManager:
         self.power_w: float | None = None
         self.healthy = False
         self.clim_night_w: float | None = None
+        self.clim_recent_w: float | None = None  # the clim's draw, smoothed
         self.need: NightNeed | None = None
         self.order: BatteryOrder | None = None
         self.setpoint: Setpoint | None = None
@@ -227,6 +236,11 @@ class BatteryManager:
     def _save(self) -> None:
         self._store.async_delay_save(self._as_dict, SAVE_DELAY_S)
 
+    async def async_flush(self) -> None:
+        """Written now: a delayed save is only flushed when HA stops, and a
+        reload would read back a stale file (07/12: the clim model lost)."""
+        await self._store.async_save(self._as_dict())
+
     async def async_set_driving(self, enabled: bool) -> None:
         """Off hands the ESS back as it was found: relaxed, slot disarmed."""
         if not enabled and self.driving:
@@ -269,10 +283,12 @@ class BatteryManager:
         return ac_power_w(self._read.watts(CONF_BATT_POWER), self.memory.eff)
 
     def _clim_day_w(self) -> float | None:
+        """The model's day draw, never below what the clim draws lately."""
         if not self.has_clim:
             return None
-        return self.clim.expected_w(self._read.number(CONF_OUTDOOR_TEMP),
-                                    mode_of(self._read.text(CONF_CLIM_MODE)), night=False)
+        mode = mode_of(self._read.text(CONF_CLIM_MODE))
+        model = self.clim.expected_w(self._read.number(CONF_OUTDOOR_TEMP), mode, night=False)
+        return clim_floor(model, mode, self.clim_recent_w)
 
     def _pv_w(self) -> float | None:
         smooth = self.router.memory.pv_smooth_w
@@ -330,7 +346,9 @@ class BatteryManager:
         elapsed = (now - self._last_at).total_seconds() if self._last_at else 0.0
         outdoor = self._read.number(CONF_OUTDOOR_TEMP)
         mode = mode_of(self._read.text(CONF_CLIM_MODE))
-        self.clim.feed(local, outdoor, self._read.watts(CONF_CLIM_POWER), mode, elapsed)
+        watts = self._read.watts(CONF_CLIM_POWER)
+        self.clim.feed(local, outdoor, watts, mode, elapsed)
+        self.clim_recent_w = smooth(self.clim_recent_w, watts, elapsed, RECENT_TAU_S)
         self.clim_night_w = self.clim.expected_w(outdoor, mode, night=True)
 
     def _read_battery(self, local: datetime) -> None:
@@ -348,12 +366,10 @@ class BatteryManager:
         self.need = night_need(local, sky, self.clim_night_w) if sky else None
         if not self.has_battery:
             return
-        outdoor = self._read.number(CONF_OUTDOOR_TEMP)
-        mode = mode_of(self._read.text(CONF_CLIM_MODE)) if self.has_clim else None
         order = plan(PlanInputs(
             now=local, soc_pct=self.soc_pct, healthy=self.healthy,
             today=self.router.tempo_today(), tomorrow=self.router.tempo_tomorrow(),
-            clim_day_w=self.clim.expected_w(outdoor, mode, night=False), sky=sky,
+            clim_day_w=self._clim_day_w(), sky=sky,
             balance_due=self.balance_due,
         ), self.base_spec(), self.memory.eff)
         self._publish(order)

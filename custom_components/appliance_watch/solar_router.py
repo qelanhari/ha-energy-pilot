@@ -173,6 +173,10 @@ class SolarRouter:
     def _save(self) -> None:
         self._store.async_delay_save(lambda: as_dict(self.memory), SAVE_DELAY_S)
 
+    async def async_flush(self) -> None:
+        """Written now, before a reload reads it back (see BatteryManager)."""
+        await self._store.async_save(as_dict(self.memory))
+
     async def async_set_piloting(self, enabled: bool) -> None:
         self.memory.piloting = enabled
         await self._store.async_save(as_dict(self.memory))

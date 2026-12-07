@@ -12,10 +12,13 @@ from logic.climate_model import (  # noqa: E402
     COOL,
     HEAT,
     OFF,
+    RECENT_TAU_S,
     ClimModel,
+    clim_floor,
     mode_of,
     model_as_dict,
     model_from_dict,
+    smooth,
 )
 
 NIGHT = datetime(2026, 12, 2, 23, 0)
@@ -106,3 +109,39 @@ def test_the_model_survives_a_restart():
 
 def test_an_unreadable_model_starts_afresh():
     assert model_from_dict({"heat|2|nuit": ["x"]}).bins == {}
+
+
+# ------------------------------------------------------------ the day floor
+
+
+def test_an_unlearned_model_is_not_a_clim_that_draws_nothing():
+    # 07/12: the model lost on a reload read 0 W while the clim drew 1 kW.
+    assert clim_floor(None, HEAT, 1000.0) == 1000.0
+
+
+def test_the_measured_draw_is_a_floor_under_the_model():
+    assert clim_floor(200.0, HEAT, 1000.0) == 1000.0
+
+
+def test_the_model_stands_above_a_quiet_moment():
+    assert clim_floor(1000.0, HEAT, 150.0) == 1000.0
+
+
+def test_a_clim_switched_off_plans_on_the_model():
+    assert clim_floor(0.0, OFF, 1000.0) == 0.0
+
+
+def test_nothing_known_stays_unknown():
+    assert clim_floor(None, HEAT, None) is None
+
+
+def test_the_smoothing_starts_on_the_first_reading():
+    assert smooth(None, 900.0, 0.0, RECENT_TAU_S) == 900.0
+
+
+def test_the_smoothing_moves_by_the_elapsed_share():
+    assert smooth(1000.0, 0.0, RECENT_TAU_S / 10, RECENT_TAU_S) == 900.0
+
+
+def test_an_unread_reading_keeps_the_mean():
+    assert smooth(800.0, None, 60.0, RECENT_TAU_S) == 800.0

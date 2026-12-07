@@ -31,6 +31,33 @@ MAX_BORROW_BINS: int = 2
 NIGHT_START_H, NIGHT_END_H = 22, 6
 
 
+# The clim's recent draw: smoothed over half an hour, enough to ride its cycling.
+RECENT_TAU_S: float = 1800.0
+
+
+def smooth(previous: float | None, watts: float | None, elapsed_s: float,
+           tau_s: float) -> float | None:
+    """Exponential mean; an unread reading keeps what was known."""
+    if watts is None:
+        return previous
+    if previous is None or elapsed_s <= 0:
+        return watts if previous is None else previous
+    weight = min(1.0, elapsed_s / tau_s)
+    return previous + weight * (watts - previous)
+
+
+def clim_floor(model_w: float | None, mode: str | None, recent_w: float | None) -> float | None:
+    """The day draw to plan on: the model, never below the measured draw.
+
+    A model unlearned (or lost) must not read as a clim that draws nothing:
+    on 07/12 it did, and the battery was spent heating water at 10:00.
+    """
+    if mode not in (HEAT, COOL):
+        return model_w
+    values = [w for w in (model_w, recent_w) if w is not None]
+    return max(values) if values else None
+
+
 def mode_of(state: str | None) -> str | None:
     """The climate entity's state as a mode: heat, cool, off, or None."""
     if state in (HEAT, COOL, OFF):

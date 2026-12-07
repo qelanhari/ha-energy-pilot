@@ -329,12 +329,21 @@ def rouge(cold) -> water_load.Inputs:
 def test_on_rouge_the_heat_must_leave_the_evening_covered(rouge, thr):
     # 400 W of surplus until 17:00, then 500 W of house for five hours:
     # 2.5 kWh stored would be enough for the heat alone, not for the evening.
-    decision = decide(rouge, thr, LOCKED, heat(usable_kwh=2.5), sky(400.0))
+    decision = decide(replace(rouge, now=at(13)), thr, LOCKED, heat(usable_kwh=2.5),
+                      sky(400.0))
     assert not decision.signal_switch_on and "soirée" in decision.reason
 
 
-def test_on_rouge_a_battery_that_covers_both_heats(rouge, thr):
+def test_on_rouge_a_later_window_is_waited_for(rouge, thr):
+    # 07/12: at 11:00 the battery covered both, but the run fits from 13:00:
+    # the battery keeps its kWh until then.
     decision = decide(rouge, thr, LOCKED, heat(usable_kwh=6.0), sky(400.0))
+    assert not decision.signal_switch_on and "attendu vers 13:00" in decision.reason
+
+
+def test_on_rouge_a_battery_that_covers_both_heats(rouge, thr):
+    decision = decide(replace(rouge, now=at(13)), thr, LOCKED, heat(usable_kwh=6.0),
+                      sky(400.0))
     assert decision.signal_switch_on and "soirée reste couverte" in decision.reason
 
 
