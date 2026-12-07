@@ -14,10 +14,12 @@ is a write to the GX's settings: the panels must hold their level before the
 rule follows them, two writes are kept apart, and a day has a quota.
 
 **The charge slot.** The GX's own scheduled charge, to a SoC, ending at
-05:55 — and starting at 22:00 when the battery is below its target: a kWh
-it gives the house before the charge is bought back off-peak at the same
-price, minus the round trip (07/12). Above its target, as late as the
-missing energy allows. Armed at that moment, left alone
+05:55. Below its target the battery is first *held*: from 22:00 the slot is
+armed at the SoC it has, so the house runs on the grid — a kWh it gave first
+would be bought back off-peak at the same price, minus the round trip
+(07/12). The charge itself starts as late as the missing energy allows (the
+SoC still moves until then, so the start is not written in advance), by
+raising the slot's SoC to the target. Armed, the slot is left alone
 through the rest of the night — charged, the battery must be *held* until
 the peak, and the slot is what holds it — and disarmed by day. If Home
 Assistant dies once it is armed, the GX ends the charge by itself, at its
@@ -30,6 +32,7 @@ hides a draw. `router_grid_w` puts the battery's power back, by priority.
 
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass
 from datetime import date, datetime, time, timedelta
 
@@ -98,14 +101,16 @@ def off_peak_start(now: datetime) -> datetime:
     return (slot_end(now) - timedelta(days=1)).replace(hour=PEAK_END.hour, minute=0)
 
 
-def charge_start(now: datetime, soc_pct: float, target_pct: float, spec: BatterySpec,
-                 eff: Efficiency, rate: ChargeRate = ChargeRate()) -> datetime:
-    """Off-peak's first minute while below the target: the battery is then
-    held rather than discharged into the house and bought back. Otherwise
-    ``latest_start``."""
-    if soc_pct < target_pct:
-        return off_peak_start(now)
-    return latest_start(now, soc_pct, target_pct, spec, eff, rate)
+def hold_start(now: datetime, soc_pct: float, target_pct: float) -> datetime | None:
+    """From off-peak on, a battery below tonight's target is held, not
+    discharged into the house and bought back; None when above it."""
+    return off_peak_start(now) if soc_pct < target_pct else None
+
+
+def slot_soc(now: datetime, soc_pct: float, target_pct: float, charge_from: datetime) -> float:
+    """The slot's SoC: the target once the charge must begin, before that
+    the SoC the battery has — held, neither charged nor discharged."""
+    return target_pct if now >= charge_from else float(math.floor(soc_pct))
 
 
 def latest_start(now: datetime, soc_pct: float, target_pct: float, spec: BatterySpec,
@@ -312,12 +317,13 @@ __all__ = [
     "ChargeRate",
     "BALANCE_HOLD",
     "SLOT_END",
-    "charge_start",
     "charge_time",
+    "hold_start",
     "off_peak_start",
     "latest_start",
     "slot_end",
     "slot_minutes",
+    "slot_soc",
     "Setpoint",
     "SetpointConfig",
     "SunWatch",

@@ -87,6 +87,7 @@ def _plan_attributes(b: BatteryManager) -> dict[str, Any]:
         "soc_cible_pct": order.soc_pct if order else None,
         "gain_estime_eur": order.gain_eur if order else None,
         "debut_charge": start.isoformat() if (start := b.charge_start(dt_util.now())) else None,
+        "batterie_tenue_des": hold.isoformat() if (hold := b.hold_start(dt_util.now())) else None,
         "pilotage": b.driving,
         "consigne_reseau_w": setpoint.watts if setpoint else None,
         "raison_consigne": setpoint.reason if setpoint else None,

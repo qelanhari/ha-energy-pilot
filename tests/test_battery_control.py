@@ -320,17 +320,28 @@ def test_full_charge_keeps_an_hour_to_balance() -> None:
         at(5, 55) - BALANCE_HOLD - charge_time(60, 100, SPEC, EFF)
 
 
-def test_below_its_target_the_charge_starts_at_off_peak() -> None:
+
+def test_below_its_target_the_battery_is_held_from_off_peak() -> None:
     # A kWh given to the house first would be bought back, minus the round trip.
-    from logic.battery_control import charge_start
-    assert charge_start(at(18), 80, 100, SPEC, EFF) == at(22)
+    from logic.battery_control import hold_start
+    assert hold_start(at(18), 80, 100) == at(22)
 
 
-def test_after_midnight_off_peak_began_yesterday() -> None:
-    from logic.battery_control import charge_start
-    assert charge_start(at(1), 80, 100, SPEC, EFF) == at(22) - timedelta(days=1)
+def test_after_midnight_the_hold_began_yesterday() -> None:
+    from logic.battery_control import hold_start
+    assert hold_start(at(1), 80, 100) == at(22) - timedelta(days=1)
 
 
-def test_at_its_target_the_charge_waits_as_late_as_it_can() -> None:
-    from logic.battery_control import charge_start
-    assert charge_start(at(23), 90, 90, SPEC, EFF) == latest_start(at(23), 90, 90, SPEC, EFF)
+def test_at_its_target_nothing_is_held() -> None:
+    from logic.battery_control import hold_start
+    assert hold_start(at(23), 90, 90) is None
+
+
+def test_before_the_charge_the_slot_holds_the_soc_it_has() -> None:
+    from logic.battery_control import slot_soc
+    assert slot_soc(at(23), 77.6, 100, at(2) + timedelta(days=1)) == 77.0
+
+
+def test_once_the_charge_must_begin_the_slot_aims_at_the_target() -> None:
+    from logic.battery_control import slot_soc
+    assert slot_soc(at(2), 70.2, 100, at(2)) == 100

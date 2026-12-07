@@ -96,9 +96,11 @@ from .logic.battery_control import (
     WriteBudget,
     battery_first,
     bounded,
-    charge_start,
+    hold_start,
+    latest_start,
     needs_write,
     slot_minutes,
+    slot_soc,
     slot_wanted,
     wanted_setpoint,
 )
@@ -213,11 +215,11 @@ class BatteryManager:
             self.entry, CONF_ESS_CHARGE_W, ChargeRate().bulk_w)))
 
     def charge_start(self, local: datetime) -> datetime | None:
-        """When tonight's charge begins (22:00 below the target); None without one."""
+        """When tonight's charge must begin to end at 05:55; None without one."""
         order, soc = self.order, self.soc_pct
         if order is None or order.mode not in CHARGE_MODES or order.soc_pct is None or soc is None:
             return None
-        return charge_start(local, soc, order.soc_pct, self.base_spec(), self.memory.eff,
+        return latest_start(local, soc, order.soc_pct, self.base_spec(), self.memory.eff,
                             self.charge_rate())
 
     # --------------------------------------------------------- persistence
@@ -412,24 +414,56 @@ class BatteryManager:
         await self._call("number", "set_value",
                          {"entity_id": entity, "value": wanted.watts}, wanted.reason)
 
+    def hold_start(self, local: datetime) -> datetime | None:
+        """From when tonight's battery is held before its charge; None without."""
+        order, soc = self.order, self.soc_pct
+        if order is None or order.mode not in CHARGE_MODES or order.soc_pct is None or soc is None:
+            return None
+        return hold_start(local, soc, order.soc_pct)
+
+    def _slot_target(self, local: datetime, order: BatteryOrder) -> float | None:
+        start, soc = self.charge_start(local), self.soc_pct
+        if start is None or soc is None or order.soc_pct is None:
+            return order.soc_pct
+        return slot_soc(local, soc, order.soc_pct, start)
+
     async def _drive_slot(self, local: datetime) -> None:
         entity = self._read.entity(CONF_ESS_SLOT_ENABLED)
         enabled = self._read.is_on(CONF_ESS_SLOT_ENABLED)
         order = self.order
+        starts = [t for t in (self.hold_start(local), self.charge_start(local)) if t]
         wanted = slot_wanted(local, order.mode if order else None, enabled,
-                             self.charge_start(local))
-        if entity is None or wanted is None or wanted == enabled:
+                             min(starts) if starts else None)
+        if entity is None or wanted is None:
+            return
+        if wanted and enabled:
+            await self._raise_slot(local, order)
+            return
+        if wanted == enabled:
             return
         if not wanted:
             await self._call("switch", "turn_off", {"entity_id": entity},
                              "fin des heures creuses : créneau de charge désarmé")
             return
-        if order is None or order.soc_pct is None or not await self._prepare_slot(local, order):
+        target = self._slot_target(local, order) if order else None
+        if order is None or target is None or not await self._prepare_slot(local, target, order):
             return
-        await self._call("switch", "turn_on", {"entity_id": entity}, order.reason)
+        reason = order.reason if target == order.soc_pct else "batterie tenue jusqu'à la charge"
+        await self._call("switch", "turn_on", {"entity_id": entity}, reason)
 
-    async def _prepare_slot(self, local: datetime, order: BatteryOrder) -> bool:
-        """The slot from this minute to 05:55, to the order's SoC. Each value
+    async def _raise_slot(self, local: datetime, order: BatteryOrder | None) -> None:
+        """A held battery gets its target once the charge must begin."""
+        if order is None or order.mode not in CHARGE_MODES or order.soc_pct is None:
+            return
+        entity, actual = self._read.entity(CONF_ESS_SLOT_SOC), self._read.number(CONF_ESS_SLOT_SOC)
+        if entity is None or actual is None or actual >= order.soc_pct:
+            return
+        if self._slot_target(local, order) == order.soc_pct:
+            await self._call("number", "set_value",
+                             {"entity_id": entity, "value": order.soc_pct}, order.reason)
+
+    async def _prepare_slot(self, local: datetime, target: float, order: BatteryOrder) -> bool:
+        """The slot from this minute to 05:55, to ``target``. Each value
         is written only if it differs; any refusal leaves the slot disarmed."""
         begins, minutes = f"{local:%H:%M}:00", slot_minutes(local)
         start = self._read.entity(CONF_ESS_SLOT_START)
@@ -443,10 +477,10 @@ class BatteryManager:
         if self._read.number(CONF_ESS_SLOT_DURATION) != minutes and not await self._call(
                 "number", "set_value", {"entity_id": duration, "value": minutes}, order.reason):
             return False
-        if self._read.number(CONF_ESS_SLOT_SOC) == order.soc_pct:
+        if self._read.number(CONF_ESS_SLOT_SOC) == target:
             return True
         return await self._call("number", "set_value", {
-            "entity_id": soc, "value": order.soc_pct}, order.reason)
+            "entity_id": soc, "value": target}, order.reason)
 
     async def async_release(self, *, slot: bool = False) -> None:
         """Hand the ESS back: the relaxed setpoint, whatever the write budget.
