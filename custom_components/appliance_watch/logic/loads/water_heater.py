@@ -31,7 +31,7 @@ HC ends waits for solar or the next HC window (2026-10-08 incident).
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime, time, timedelta
 
 try:                                              # pragma: no cover — import shim
@@ -101,6 +101,8 @@ class Inputs:
     # the subscription. None: unread, or nothing held back.
     grid_import_w: float | None = None
     hc_deferred: "Decision | None" = None
+    # ROUTEUR: a night cycle someone else cut inside its 2 h hold, to restart.
+    hc_rearm: "Decision | None" = None
 
 
 @dataclass(frozen=True)
@@ -414,17 +416,25 @@ def _room_for_heater(i: Inputs, thr: Thresholds) -> bool:
             or i.grid_import_w + thr.heater_start_w <= thr.subscription_limit_w)
 
 
-def _deferral_open(now_t: time, thr: Thresholds) -> bool:
-    """From the evening to hc_defer_latest, across midnight."""
+# A night start the router may restart if someone cuts it inside its hold.
+NIGHT_ACTIONS = frozenset({"heat_hc", "hard_floor"})
+
+
+def night_start_open(now_t: time, thr: Thresholds) -> bool:
+    """From the evening to hc_defer_latest, across midnight: a night start
+    there still ends its 2 h in HC."""
     return now_t >= time(12, 0) or now_t < thr.hc_defer_latest
+
 
 
 def _hc_start(i: Inputs, thr: Thresholds) -> Decision | None:
     """The HC checkpoint's decision, or the one held back earlier tonight,
     unless the subscription has no room for it yet."""
     action = _hc_checkpoint_action(i, thr)
-    if action is None and i.hc_deferred is not None and _deferral_open(i.now.time(), thr):
+    if action is None and i.hc_deferred is not None and night_start_open(i.now.time(), thr):
         action = i.hc_deferred
+    if action is None:
+        action = _hc_restart(i, thr)
     if (action is None or not action.signal_switch_on or i.signal_currently_on
             or _room_for_heater(i, thr)):
         return action
@@ -434,6 +444,17 @@ def _hc_start(i: Inputs, thr: Thresholds) -> Decision | None:
         f"{thr.heater_start_w:.0f} W > {thr.subscription_limit_w:.0f} W — départ reporté "
         f"(au plus tard {thr.hc_defer_latest:%H:%M})",
         "wait", deferred=action)
+
+
+def _hc_restart(i: Inputs, thr: Thresholds) -> Decision | None:
+    """A night cycle cut before its 2 h hold, restarted while it can still
+    end in HC (08/12: a lone 9 W reading made the end-of-cycle automation cut
+    the veille-de-Rouge cycle after 40 min, and nothing restarted it)."""
+    rearm = i.hc_rearm
+    if (rearm is None or not night_start_open(i.now.time(), thr)
+            or _tank_essentially_full(i, thr)):
+        return None
+    return replace(rearm, reason=f"relance · chauffe coupée avant 2 h · {rearm.reason}")
 
 
 def _hc_checkpoint_action(i: Inputs, thr: Thresholds) -> Decision | None:
@@ -500,7 +521,12 @@ def _hc_checkpoint_action(i: Inputs, thr: Thresholds) -> Decision | None:
         return None
 
     if _near(now_t, thr.hc_main_time, thr.hc_checkpoint_tolerance_min):
-        # ROUTEUR: comfort first — below this floor the weather is irrelevant.
+        # ROUTEUR: the eve of a Rouge day first: it fills with boost, which
+        # the comfort floor does not.
+        rouge_eve = _rouge_eve_fill(i, thr, mid, "01:00")
+        if rouge_eve is not None:
+            return rouge_eve
+        # ROUTEUR: comfort next — below this floor the weather is irrelevant.
         if mid < thr.hc_comfort_floor_c:
             return Decision(
                 True, False,
@@ -508,9 +534,6 @@ def _hc_checkpoint_action(i: Inputs, thr: Thresholds) -> Decision | None:
                 f"{thr.hc_comfort_floor_c:.0f}°C — plancher de confort",
                 "heat_hc",
             )
-        rouge_eve = _rouge_eve_fill(i, thr, mid, "01:00")
-        if rouge_eve is not None:
-            return rouge_eve
         # ROUTEUR: above it, a top-up is an optimisation and gives way to a
         # sunny tomorrow. The original tested this floor alone, before ever
         # consulting the forecast — which is what heated the tank on four
@@ -549,6 +572,11 @@ def _hc_checkpoint_action(i: Inputs, thr: Thresholds) -> Decision | None:
         if projected is None:
             return None
         at = f"{mid:.1f}°C → {projected:.1f}°C at {thr.hc_end_time:%H:%M}"
+        # ROUTEUR: veille de Rouge before comfort, for its boost (08/12: the
+        # 03:30 restart went without it, 48.5 °C at dawn).
+        rouge_eve = _rouge_eve_fill(i, thr, mid, "03:30")
+        if rouge_eve is not None:
+            return rouge_eve
         if projected < thr.hc_comfort_floor_c:
             return Decision(
                 True, False,
@@ -556,9 +584,6 @@ def _hc_checkpoint_action(i: Inputs, thr: Thresholds) -> Decision | None:
                 f"{thr.hc_comfort_floor_c:.0f}°C — plancher de confort",
                 "hard_floor",
             )
-        rouge_eve = _rouge_eve_fill(i, thr, mid, "03:30")
-        if rouge_eve is not None:
-            return rouge_eve
         if projected < thr.hard_floor_c and not solar_can_wait:
             return Decision(
                 True, False,

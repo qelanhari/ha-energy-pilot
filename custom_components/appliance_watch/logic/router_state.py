@@ -86,6 +86,10 @@ class WaterMemory:
     # A night start held back by the subscription (not persisted: a restart
     # meets the checkpoints afresh).
     hc_deferred: water_load.Decision | None = None
+    # The night decision behind the contactor now closed, and one cut by
+    # someone else inside its hold, to restart (neither persisted).
+    hc_cycle: water_load.Decision | None = None
+    hc_rearm: water_load.Decision | None = None
     boosts_today: int = 0
     abundant_since: datetime | None = None
     last_meter_wh: float | None = None
@@ -128,12 +132,22 @@ class WaterMemory:
             self.abundant_since = now
         return (now - self.abundant_since).total_seconds() / 60.0
 
+    def contactor_observed(self, now: datetime, on: bool, hold_min: float) -> None:
+        """A change we did not make: a night cycle cut inside its hold is
+        marked for restart."""
+        if (not on and self.hc_cycle is not None and self.signal_on_at is not None
+                and now - self.signal_on_at < timedelta(minutes=hold_min)):
+            self.hc_rearm = self.hc_cycle
+        self.contactor_changed(now, on)
+
     def contactor_changed(self, now: datetime, on: bool) -> None:
         """A cycle starts on the rising edge: a fresh tally, a fresh hold."""
         if on and not self.switch_was_on:
             self.cycle = CycleAccumulator()
             self.signal_on_at = now
+            self.hc_rearm = None
         elif not on:
+            self.hc_cycle = None
             # The boost we set is kept track of until we cancel it ourselves:
             # it would otherwise outlive the cycle and heat on the grid.
             self.signal_on_at = None

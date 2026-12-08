@@ -11,8 +11,10 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent
 
 from logic.fingerprints import Fingerprint
 from logic.loads import pool as pool_load
+from logic.loads import water_heater as water_load
 from logic.router_state import (
     RouterMemory,
+    WaterMemory,
     as_dict,
     dwell_elapsed,
     from_dict,
@@ -135,3 +137,38 @@ def test_an_unknown_mode_falls_back_to_auto():
 
 def test_a_naive_timestamp_is_dropped_rather_than_guessed():
     assert from_dict({"water": {"signal_on_at": "2026-10-25T12:00:00"}}).water.signal_on_at is None
+
+
+class TestNightCut:
+    """A night cycle cut by someone else inside its hold is marked to restart."""
+
+    T0 = datetime(2026, 12, 8, 0, 55, tzinfo=timezone.utc)
+    NIGHT = water_load.Decision(True, True, "HC 01:00 veille de Rouge", "heat_hc")
+
+    def _running(self) -> WaterMemory:
+        memory = WaterMemory()
+        memory.contactor_changed(self.T0, True)
+        memory.hc_cycle = self.NIGHT
+        return memory
+
+    def test_a_cut_inside_the_hold_is_marked(self):
+        memory = self._running()
+        memory.contactor_observed(self.T0 + timedelta(minutes=40), False, 120)
+        assert memory.hc_rearm == self.NIGHT
+
+    def test_a_cut_past_the_hold_is_not(self):
+        memory = self._running()
+        memory.contactor_observed(self.T0 + timedelta(minutes=130), False, 120)
+        assert memory.hc_rearm is None
+
+    def test_a_cycle_we_did_not_start_is_not(self):
+        memory = WaterMemory()
+        memory.contactor_changed(self.T0, True)
+        memory.contactor_observed(self.T0 + timedelta(minutes=40), False, 120)
+        assert memory.hc_rearm is None
+
+    def test_switching_on_again_spends_the_mark(self):
+        memory = self._running()
+        memory.contactor_observed(self.T0 + timedelta(minutes=40), False, 120)
+        memory.contactor_changed(self.T0 + timedelta(minutes=41), True)
+        assert memory.hc_rearm is None

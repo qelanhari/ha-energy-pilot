@@ -318,6 +318,8 @@ class SolarRouter:
                       smoothed: float, yielded_w: float = 0.0) -> water_load.Inputs:
         memory, thr = self.memory.water, self.water_thresholds()
         memory.roll_day(local.date())
+        if not water_load.night_start_open(local.time(), thr):
+            memory.hc_rearm = None
         outdoor = self._float(CONF_OUTDOOR_TEMP)
         if outdoor is not None:
             memory.outdoor_sum += outdoor
@@ -368,6 +370,7 @@ class SolarRouter:
             abundant_surplus_minutes=memory.abundant_minutes(local, abundant),
             boost_until=memory.boost_until,
             grid_import_w=grid_raw, hc_deferred=memory.hc_deferred,
+            hc_rearm=memory.hc_rearm,
         )
 
     def _pool_inputs(self, now: datetime, smoothed: float, speed: int,
@@ -392,7 +395,9 @@ class SolarRouter:
                  pool: pool_load.Inputs) -> None:
         """Follow the real contactor and pump, whoever moved them."""
         if water.signal_currently_on != self.memory.water.switch_was_on:
-            self.memory.water.contactor_changed(now, water.signal_currently_on)
+            self.memory.water.contactor_observed(
+                now, water.signal_currently_on,
+                self.water_thresholds().signal_min_hold_minutes)
         memory = self.memory.pool
         if pool.pump_speed == 3 and memory.v3_started_at is None:
             memory.v3_started_at = now
@@ -413,6 +418,8 @@ class SolarRouter:
             if await self._call("switch", service, {"entity_id": self._entity(CONF_CONTACTOR)},
                                 decision.reason):
                 memory.contactor_changed(now, wanted)
+                if wanted and decision.action in water_load.NIGHT_ACTIONS:
+                    memory.hc_cycle = decision
         if not self._entity(CONF_BOOST):
             return
         # In our cycle, or asked for by hand, the boost follows the decision.

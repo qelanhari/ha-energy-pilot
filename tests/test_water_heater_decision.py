@@ -1120,3 +1120,59 @@ class TestSubscription:
         assert held is not None
         d = decide(self._night(base_inputs, 0, 40, grid_import_w=3000.0, hc_deferred=held), thr)
         assert d.signal_switch_on is True
+
+
+# ----------------------------------------------------------------------------
+# ROUTEUR: a night cycle cut before its hold is restarted (08/12)
+# ----------------------------------------------------------------------------
+
+
+class TestNightRestart:
+    """08/12, veille de Rouge: the end-of-cycle automation cut the 01:00 cycle
+    after 40 min on a lone 9 W reading; nothing restarted it."""
+
+    @staticmethod
+    def _night(base_inputs, hour, minute=0, **kw):
+        t = base_inputs.now.replace(hour=hour, minute=minute, second=0, microsecond=0)
+        base = dict(now=t, is_hc=True, tank_middle_c=43.0, energy_needed_kwh=2.0,
+                    forecast_tomorrow_kwh=25.0, tempo_next_color="Rouge",
+                    grid_import_w=2000.0)
+        base.update(kw)
+        return replace(base_inputs, **base)
+
+    def _cut(self, base_inputs, thr):
+        return decide(self._night(base_inputs, 1), thr)
+
+    def test_a_cut_cycle_restarts(self, base_inputs, thr):
+        d = decide(self._night(base_inputs, 1, 36, hc_rearm=self._cut(base_inputs, thr)), thr)
+        assert d.signal_switch_on is True
+
+    def test_the_restart_keeps_the_boost(self, base_inputs, thr):
+        d = decide(self._night(base_inputs, 1, 36, hc_rearm=self._cut(base_inputs, thr)), thr)
+        assert d.boost_mode_on is True
+
+    def test_the_restart_says_so(self, base_inputs, thr):
+        d = decide(self._night(base_inputs, 1, 36, hc_rearm=self._cut(base_inputs, thr)), thr)
+        assert d.reason.startswith("relance")
+
+    def test_no_restart_past_04h00(self, base_inputs, thr):
+        d = decide(self._night(base_inputs, 4, 10, hc_rearm=self._cut(base_inputs, thr)), thr)
+        assert d.signal_switch_on is False
+
+    def test_no_restart_on_a_full_tank(self, base_inputs, thr):
+        d = decide(self._night(base_inputs, 2, 0, tank_middle_c=54.0,
+                               hc_rearm=self._cut(base_inputs, thr)), thr)
+        assert d.signal_switch_on is False
+
+    def test_the_subscription_still_applies(self, base_inputs, thr):
+        d = decide(self._night(base_inputs, 1, 36, grid_import_w=10500.0,
+                               hc_rearm=self._cut(base_inputs, thr)), thr)
+        assert d.signal_switch_on is False
+
+    def test_rouge_eve_at_03h30_boosts_below_the_comfort_floor(self, base_inputs, thr):
+        d = decide(self._night(base_inputs, 3, 30, tank_middle_c=41.0), thr)
+        assert (d.signal_switch_on, d.boost_mode_on) == (True, True)
+
+    def test_rouge_eve_at_01h00_boosts_below_the_comfort_floor(self, base_inputs, thr):
+        d = decide(self._night(base_inputs, 1, 0, tank_middle_c=41.0), thr)
+        assert (d.signal_switch_on, d.boost_mode_on) == (True, True)
