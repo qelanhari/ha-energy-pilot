@@ -290,7 +290,8 @@
         "state": {
           "auto": "Autonome",
           "grid_charge": "Charge réseau en heures creuses",
-          "balance_charge": "Charge complète en heures creuses (équilibrage)"
+          "balance_charge": "Charge complète en heures creuses (équilibrage)",
+          "hold": "Batterie tenue pour demain en heures creuses"
         }
       },
       "rendement_batterie": {

@@ -96,7 +96,9 @@ from .logic.battery_control import (
     WriteBudget,
     battery_first,
     bounded,
+    held_soc,
     hold_start,
+    keep_start,
     latest_start,
     needs_write,
     slot_minutes,
@@ -114,7 +116,7 @@ from .logic.climate_model import (
     smooth,
 )
 from .logic.day_heat import DayHeat, SunSteadiness
-from .logic.energy_plan import CHARGE_MODES, BatteryOrder, PlanInputs, plan
+from .logic.energy_plan import CHARGE_MODES, HOLD, SLOT_MODES, BatteryOrder, PlanInputs, plan
 from .logic.night_need import NightNeed, night_need
 from .logic.tempo import is_rouge
 from .readings import Reader, Readings
@@ -285,9 +287,10 @@ class BatteryManager:
         return ac_power_w(self._read.watts(CONF_BATT_POWER), self.memory.eff)
 
     def _clim_day_w(self) -> float | None:
-        """The model's day draw, never below what the clim draws lately."""
+        """The model's day draw, never below what the clim draws lately;
+        nothing without a clim."""
         if not self.has_clim:
-            return None
+            return 0.0
         mode = mode_of(self._read.text(CONF_CLIM_MODE))
         model = self.clim.expected_w(self._read.number(CONF_OUTDOOR_TEMP), mode, night=False)
         return clim_floor(model, mode, self.clim_recent_w)
@@ -415,14 +418,19 @@ class BatteryManager:
                          {"entity_id": entity, "value": wanted.watts}, wanted.reason)
 
     def hold_start(self, local: datetime) -> datetime | None:
-        """From when tonight's battery is held before its charge; None without."""
+        """From when tonight's battery is held, before its charge or kept for
+        tomorrow; None without."""
         order, soc = self.order, self.soc_pct
-        if order is None or order.mode not in CHARGE_MODES or order.soc_pct is None or soc is None:
+        if order is None or order.mode not in SLOT_MODES or order.soc_pct is None or soc is None:
             return None
+        if order.mode == HOLD:
+            return keep_start(local, soc, order.soc_pct)
         return hold_start(local, soc, order.soc_pct)
 
     def _slot_target(self, local: datetime, order: BatteryOrder) -> float | None:
         start, soc = self.charge_start(local), self.soc_pct
+        if order.mode == HOLD:
+            return None if soc is None or order.soc_pct is None else held_soc(soc, order.soc_pct)
         if start is None or soc is None or order.soc_pct is None:
             return order.soc_pct
         return slot_soc(local, soc, order.soc_pct, start)
@@ -448,7 +456,8 @@ class BatteryManager:
         target = self._slot_target(local, order) if order else None
         if order is None or target is None or not await self._prepare_slot(local, target, order):
             return
-        reason = order.reason if target == order.soc_pct else "batterie tenue jusqu'à la charge"
+        reason = (order.reason if order.mode == HOLD or target == order.soc_pct
+                  else "batterie tenue jusqu'à la charge")
         await self._call("switch", "turn_on", {"entity_id": entity}, reason)
 
     async def _raise_slot(self, local: datetime, order: BatteryOrder | None) -> None:

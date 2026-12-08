@@ -17,6 +17,8 @@ from logic.battery_control import (  # noqa: E402
     WriteBudget,
     battery_first,
     bounded,
+    held_soc,
+    keep_start,
     charge_time,
     latest_start,
     needs_write,
@@ -25,7 +27,7 @@ from logic.battery_control import (  # noqa: E402
     slot_wanted,
     wanted_setpoint,
 )
-from logic.energy_plan import AUTO, BALANCE_CHARGE, GRID_CHARGE  # noqa: E402
+from logic.energy_plan import AUTO, BALANCE_CHARGE, GRID_CHARGE, HOLD  # noqa: E402
 
 TZ = timezone(timedelta(hours=1))
 CFG = SetpointConfig()
@@ -345,3 +347,34 @@ def test_before_the_charge_the_slot_holds_the_soc_it_has() -> None:
 def test_once_the_charge_must_begin_the_slot_aims_at_the_target() -> None:
     from logic.battery_control import slot_soc
     assert slot_soc(at(2), 70.2, 100, at(2)) == 100
+
+
+# ------------------------------------------------------------- the hold
+
+NIGHT = datetime(2026, 12, 2, 23, 0, tzinfo=timezone(timedelta(hours=1)))
+
+
+def test_a_battery_above_its_hold_is_left_to_the_night():
+    assert keep_start(NIGHT, 70.0, 50.0) is None
+
+
+@pytest.mark.parametrize("soc", [50.0, 40.0])
+def test_down_to_its_hold_it_is_held_from_2200(soc):
+    assert keep_start(NIGHT, soc, 50.0) == NIGHT.replace(hour=22)
+
+
+def test_after_midnight_the_keep_began_yesterday():
+    assert keep_start(NIGHT + timedelta(hours=3), 40.0, 50.0) == NIGHT.replace(hour=22)
+
+
+@pytest.mark.parametrize(("soc", "held"), [(44.6, 44.0), (45.0, 45.0), (47.9, 45.0)])
+def test_the_hold_is_the_soc_it_has_never_above_the_target(soc, held):
+    assert held_soc(soc, 45.0) == held
+
+
+def test_a_hold_arms_the_slot_at_night():
+    assert slot_wanted(NIGHT, HOLD, False, NIGHT.replace(hour=22)) is True
+
+
+def test_a_hold_never_arms_it_by_day():
+    assert slot_wanted(NIGHT.replace(hour=12), HOLD, False, NIGHT.replace(hour=11)) is False

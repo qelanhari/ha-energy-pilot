@@ -290,7 +290,8 @@
         "state": {
           "auto": "Autonomous",
           "grid_charge": "Off-peak grid charge",
-          "balance_charge": "Off-peak full charge (balancing)"
+          "balance_charge": "Off-peak full charge (balancing)",
+          "hold": "Battery kept for tomorrow, off-peak"
         }
       },
       "rendement_batterie": {

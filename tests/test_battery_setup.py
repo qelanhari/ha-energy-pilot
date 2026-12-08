@@ -124,7 +124,7 @@ def _events(hass) -> list:
     return seen
 
 
-@pytest.mark.parametrize("tomorrow, mode", [("Rouge", "grid_charge"), ("Bleu", "auto")])
+@pytest.mark.parametrize("tomorrow, mode", [("Rouge", "grid_charge"), ("Bleu", "hold")])
 async def test_the_eve_of_rouge_advises_an_off_peak_charge(hass, eve, monkeypatch,
                                                          tomorrow, mode):
     await hass.config.async_set_time_zone("Europe/Paris")
@@ -321,7 +321,7 @@ async def test_driving_survives_a_restart(hass, noon):
     assert battery_of(hass, entry).driving is True
 
 
-async def test_the_eve_of_rouge_charges_as_late_as_ends_at_0555(hass, eve):
+async def test_the_eve_of_rouge_is_held_then_charged_as_late_as_ends_at_0555(hass, eve):
     await hass.config.async_set_time_zone("Europe/Paris")
     sunny_noon(hass, export_w=-800)
     hass.states.async_set("sun.sun", "below_horizon")
@@ -334,14 +334,74 @@ async def test_the_eve_of_rouge_charges_as_late_as_ends_at_0555(hass, eve):
     await battery_of(hass, entry).async_set_driving(True)
 
     await run(hass, eve, minutes=3 * 60)        # 02:00
-    assert turn_on == [] and written(set_value, SLOT_START) == []
-    await run(hass, eve, minutes=10)            # 02:10
-    assert written(set_value, SLOT_START) == ["02:03:00"]
-    assert written(set_value, SLOT_DURATION) == [232.0]
-    assert written(set_value, SLOT_SOC) == [100.0]
+    # Held from 23:00 at the SoC it has (0.19.8), the slot running to 05:55.
+    assert written(set_value, SLOT_START) == ["23:00:00"]
+    assert written(set_value, SLOT_SOC) == [70.0]
+    assert [call.data["entity_id"] for call in turn_on] == [SLOT_ON]
+    await run(hass, eve, minutes=10)            # 02:10: the charge has begun
+    assert written(set_value, SLOT_DURATION) == [415.0]
+    assert written(set_value, SLOT_SOC) == [70.0, 100.0]
     assert [call.data["entity_id"] for call in turn_on] == [SLOT_ON]
     # Bleu off-peak, no sun: the setpoint stays where it was.
     assert written(set_value, SETPOINT) == []
+
+
+async def test_the_eve_of_blanc_holds_the_battery_once_down_to_its_target(hass, eve, monkeypatch):
+    await hass.config.async_set_time_zone("Europe/Paris")
+    sunny_noon(hass, export_w=-800)
+    hass.states.async_set("sun.sun", "below_horizon")
+    hass.states.async_set(HC, "on")
+    hass.states.async_set(NEXT, "Blanc")
+    battery_ok(hass, "70")                      # above the hold's 50 %
+    ess_as_found(hass)
+    turn_on, turn_off, set_value = await with_time(hass)
+    entry = await _with_curve(hass, monkeypatch, DRIVEN)
+    await battery_of(hass, entry).async_set_driving(True)
+    await run(hass, eve, minutes=5)             # 23:05
+    assert turn_on == [] and written(set_value, SLOT_SOC) == []
+
+    battery_ok(hass, "49.6")                    # the night has used it down
+    await run(hass, eve, minutes=5)             # 23:10
+    assert written(set_value, SLOT_SOC) == [49.0]
+    assert [call.data["entity_id"] for call in turn_on] == [SLOT_ON]
+
+    hass.states.async_set(HC, "off")
+    await run(hass, eve, minutes=7 * 60)        # 06:10
+    assert written(set_value, SLOT_SOC) == [49.0]
+    assert [call.data["entity_id"] for call in turn_off] == [SLOT_ON]
+
+
+async def test_a_battery_already_below_its_hold_is_held_at_once(hass, eve, monkeypatch):
+    await hass.config.async_set_time_zone("Europe/Paris")
+    sunny_noon(hass, export_w=-800)
+    hass.states.async_set("sun.sun", "below_horizon")
+    hass.states.async_set(HC, "on")
+    hass.states.async_set(NEXT, "Blanc")
+    battery_ok(hass, "33.4")
+    ess_as_found(hass)
+    turn_on, _, set_value = await with_time(hass)
+    entry = await _with_curve(hass, monkeypatch, DRIVEN)
+    await battery_of(hass, entry).async_set_driving(True)
+    await run(hass, eve, minutes=5)
+
+    assert written(set_value, SLOT_SOC) == [33.0]
+    assert [call.data["entity_id"] for call in turn_on] == [SLOT_ON]
+
+
+async def test_an_unknown_tomorrow_never_touches_the_slot(hass, eve, monkeypatch):
+    await hass.config.async_set_time_zone("Europe/Paris")
+    sunny_noon(hass, export_w=-800)
+    hass.states.async_set("sun.sun", "below_horizon")
+    hass.states.async_set(HC, "on")
+    hass.states.async_set(NEXT, "inconnu")
+    battery_ok(hass, "40")
+    ess_as_found(hass)
+    turn_on, _, set_value = await with_time(hass)
+    entry = await _with_curve(hass, monkeypatch, DRIVEN)
+    await battery_of(hass, entry).async_set_driving(True)
+    await run(hass, eve, minutes=60)
+
+    assert turn_on == [] and written(set_value, SLOT_SOC) == []
 
 
 async def test_the_armed_slot_is_kept_through_the_night_and_disarmed_at_the_peak(hass, eve):

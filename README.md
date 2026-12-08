@@ -504,7 +504,7 @@ what holds the charge until the peak), and disarmed by day whoever armed it.
 If Home Assistant dies after arming, the GX stops at the SoC or at 05:55 by
 itself — and repeats it the next night, which costs off-peak energy and
 nothing else; if it dies before, that night is not charged. The slot runs on
-the **GX's clock**: check its time zone. Two orders use it, never mixed:
+the **GX's clock**: check its time zone. Three orders use it, never mixed:
 
 * `grid_charge` — **the eve of a Rouge day.** A kWh bought tonight off-peak
   and given back tomorrow on peak is worth
@@ -524,11 +524,27 @@ the **GX's clock**: check its time zone. Two orders use it, never mixed:
   counts. The ceiling is then 100 %: on the sun by day, and what is missing is
   finished in the next off-peak window, any colour. Never on peak hours: the
   slot does not reach them.
+* `hold` — **the battery kept for tomorrow's peak** (≥ 0.20.0). A kWh
+  already stored, spent tomorrow on peak rather than tonight off-peak, is worth
+  `HP(tomorrow) − HC(tonight)` — no round trip, it is spent once either way —
+  but it is lost (`HC(tonight)`) if tomorrow's sun refills the battery anyway.
+  Held where the gap clears **0.025 €/kWh**: the eve of a Blanc (+0.055 after
+  Bleu, +0.037 after Blanc, +0.030 after Rouge) and Bleu after Bleu (+0.029);
+  not Blanc → Bleu (+0.011) nor Rouge → Bleu (+0.004). Held only what
+  tomorrow's peak hours lack once the sun's surplus is stored as it comes
+  (the deepest shortfall, hour by hour), rounded down to 5 %: a wasted kWh
+  costs four times what a kept one earns. The battery feeds the night until
+  its SoC has come down to that target (an armed slot does not discharge it),
+  then the slot is armed at the SoC it has — never charged. No forecast or
+  an unlearned clim: no hold.
 
 **The ceiling** (95 % by default) is the pilot's: where it calls the battery
 full and stops asking for charge. It is 100 % on a Rouge day and its eve —
 emptied within hours of sunset — and while a full charge is due. The ESS
 itself charges on any surplus no load takes, whatever the ceiling.
+
+Slot writes (start, duration, SoC, switch) are outside the setpoint's six a
+day: a few a night.
 
 An unknown colour, an unread SoC or any alarm gives `auto`, the relaxed
 setpoint and no battery-assisted heat.

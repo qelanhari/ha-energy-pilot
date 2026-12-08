@@ -24,6 +24,9 @@ through the rest of the night — charged, the battery must be *held* until
 the peak, and the slot is what holds it — and disarmed by day. If Home
 Assistant dies once it is armed, the GX ends the charge by itself, at its
 SoC or at 05:55; if it dies before, that night is not charged.
+A *hold* (eve of a Blanc, Bleu after Bleu) uses the same slot without ever
+charging: armed only once the SoC has come down to the target — an armed
+slot does not discharge the battery — at the SoC it has then.
 
 **The meter the router reads.** The ESS pins the grid to the setpoint: what
 the battery absorbs is surplus the router cannot see, and what it gives back
@@ -38,7 +41,7 @@ from datetime import date, datetime, time, timedelta
 
 from .battery import BatterySpec, Efficiency
 from .day_heat import DayHeat
-from .energy_plan import CHARGE_MODES, PEAK_END, PEAK_START
+from .energy_plan import PEAK_END, PEAK_START, SLOT_MODES
 from .tempo import is_rouge, maybe_rouge
 
 # The ESS regulates within ±70 W of its setpoint (measured, Dec 2026).
@@ -105,6 +108,17 @@ def hold_start(now: datetime, soc_pct: float, target_pct: float) -> datetime | N
     """From off-peak on, a battery below tonight's target is held, not
     discharged into the house and bought back; None when above it."""
     return off_peak_start(now) if soc_pct < target_pct else None
+
+
+def keep_start(now: datetime, soc_pct: float, target_pct: float) -> datetime | None:
+    """A battery kept for tomorrow is held from off-peak once it has come
+    down to its target; None while above it, discharging into the night."""
+    return off_peak_start(now) if soc_pct <= target_pct else None
+
+
+def held_soc(soc_pct: float, target_pct: float) -> float:
+    """The slot's SoC for a hold: the SoC it has, never above the target."""
+    return min(float(math.floor(soc_pct)), target_pct)
 
 
 def slot_soc(now: datetime, soc_pct: float, target_pct: float, charge_from: datetime) -> float:
@@ -267,7 +281,7 @@ def slot_wanted(now: datetime, plan_mode: str | None, enabled: bool | None,
         return False
     if enabled:
         return True
-    return (plan_mode in CHARGE_MODES and start is not None
+    return (plan_mode in SLOT_MODES and start is not None
             and start <= now)
 
 
@@ -318,7 +332,9 @@ __all__ = [
     "BALANCE_HOLD",
     "SLOT_END",
     "charge_time",
+    "held_soc",
     "hold_start",
+    "keep_start",
     "off_peak_start",
     "latest_start",
     "slot_end",
