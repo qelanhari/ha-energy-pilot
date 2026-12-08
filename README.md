@@ -457,23 +457,16 @@ The evening's hot water comes before the night's reserve.
 Never on an unread day, never while a machine still has to heat (its draw is
 not in the sum), never below 1 °C of need.
 
-**On a Rouge day** the heat must not make the house buy a peak hour, now or
-tonight. It starts (still to end by 17:00) only if:
-
-* the sun alone carries it — steady, on the curve for every hour of the run,
-  and measured now (what the meter exports plus what the battery is taking
-  ≥ heater + 200 W); or
-* sun and battery carry it **and** the battery still lasts until 22:00:
-  hour by hour from what it holds above the floor, the sky less the house
-  profile, the clim and the heater; a surplus stored again counts at the
-  learned round trip and up to what the battery can hold, every draw × 1.1.
-  Not before the best window of the curve, as on other days: a run that fits
-  later before 17:00 waits for it, the battery kept for the evening. The
-  clim counts at its learned draw for the outdoor temperature, never below
-  its measured draw of the last half hour (an unlearned model is not 0 W).
-
-Otherwise nothing by day: the eve's off-peak fill remains the plan. A cycle
-past its hold goes on under the same test.
+**On a Rouge day** the day heat is **manual** (owner's choice, 08/12): the
+sun fills the battery for the evening peak, and the tank is filled off-peak
+(the eve's fill) or by hand (boost). One exception: a **full** battery and
+the sun alone carrying the run — steady, on the curve for every hour of it,
+and measured now (what the meter exports ≥ heater + 200 W) — since that
+surplus would otherwise leave for the grid. A cycle already on goes on only
+while the battery still lasts until 22:00: hour by hour from what it holds
+above the floor, the sky less the house profile, the clim (never below its
+measured draw of the last half hour) and the heater; a surplus stored again
+counts at the learned round trip, every draw × 1.1.
 
 No energy is *reserved* for the heater by raising the GX's minimum SoC:
 that would make the house draw from the grid while the panels produce, the

@@ -326,25 +326,11 @@ def rouge(cold) -> water_load.Inputs:
     return replace(cold, tempo_color="Rouge", grid_smooth_w=-50.0)
 
 
-def test_on_rouge_the_heat_must_leave_the_evening_covered(rouge, thr):
-    # 400 W of surplus until 17:00, then 500 W of house for five hours:
-    # 2.5 kWh stored would be enough for the heat alone, not for the evening.
-    decision = decide(replace(rouge, now=at(13)), thr, LOCKED, heat(usable_kwh=2.5),
+def test_on_rouge_the_day_heat_is_left_to_the_owner(rouge, thr):
+    # 08/12: even a battery that would cover both keeps the sun for the evening.
+    decision = decide(replace(rouge, now=at(13)), thr, LOCKED, heat(usable_kwh=12.0),
                       sky(400.0))
-    assert not decision.signal_switch_on and "soirée" in decision.reason
-
-
-def test_on_rouge_a_later_window_is_waited_for(rouge, thr):
-    # 07/12: at 11:00 the battery covered both, but the run fits from 13:00:
-    # the battery keeps its kWh until then.
-    decision = decide(rouge, thr, LOCKED, heat(usable_kwh=6.0), sky(400.0))
-    assert not decision.signal_switch_on and "attendu vers 13:00" in decision.reason
-
-
-def test_on_rouge_a_battery_that_covers_both_heats(rouge, thr):
-    decision = decide(replace(rouge, now=at(13)), thr, LOCKED, heat(usable_kwh=6.0),
-                      sky(400.0))
-    assert decision.signal_switch_on and "soirée reste couverte" in decision.reason
+    assert not decision.signal_switch_on and "manuelle" in decision.reason
 
 
 def test_the_evening_is_counted_with_the_same_margin(rouge, thr):
@@ -357,11 +343,6 @@ def test_the_evening_is_counted_with_the_same_margin(rouge, thr):
                            heat(usable_kwh=2.9), thr)
 
 
-def test_the_clim_is_part_of_the_evening(rouge, thr):
-    assert not decide(rouge, thr, LOCKED, heat(usable_kwh=6.0, clim_w=1000.0),
-                      sky(400.0)).signal_switch_on
-
-
 def test_a_surplus_the_battery_cannot_hold_is_not_counted_for_the_evening(thr):
     # 5 kWh of afternoon surplus, but only 1 kWh of room: the evening's
     # 2.75 kWh cannot come out of it.
@@ -371,24 +352,29 @@ def test_a_surplus_the_battery_cannot_hold_is_not_counted_for_the_evening(thr):
                                heat(usable_kwh=1.0, capacity_kwh=1.0), thr)
 
 
-def test_on_rouge_the_sun_alone_may_heat(rouge, thr):
-    # Steady, 900 W on the curve for the whole run, and measured: the meter
-    # exports 50 W and the battery takes 850 W.
+def test_on_rouge_a_full_battery_lets_the_sun_alone_heat(rouge, thr):
+    # Full, steady, 900 W on the curve for the whole run, and measured: the
+    # meter exports 900 W.
+    ctx = heat(usable_kwh=12.0, full=True, sun_steady=True)
+    decision = decide(replace(rouge, grid_smooth_w=-900.0), thr, LOCKED, ctx, sky(900.0))
+    assert decision.signal_switch_on and "batterie pleine" in decision.reason
+
+
+def test_on_rouge_the_sun_alone_goes_to_a_battery_not_full(rouge, thr):
     ctx = heat(usable_kwh=0.0, sun_steady=True, charging_w=850.0)
-    decision = decide(rouge, thr, LOCKED, ctx, sky(900.0))
-    assert decision.signal_switch_on and "100 % solaire" in decision.reason
+    assert not decide(rouge, thr, LOCKED, ctx, sky(900.0)).signal_switch_on
 
 
 @pytest.mark.parametrize("ctx", [
-    heat(usable_kwh=0.0, sun_steady=False, charging_w=850.0),    # not steady
-    heat(usable_kwh=0.0, sun_steady=True, charging_w=300.0),     # not measured
+    heat(usable_kwh=12.0, full=True, sun_steady=False, charging_w=850.0),  # not steady
+    heat(usable_kwh=12.0, full=True, sun_steady=True, charging_w=300.0),   # not measured
 ])
 def test_on_rouge_a_sun_that_is_not_sure_does_not(rouge, thr, ctx):
     assert not decide(rouge, thr, LOCKED, ctx, sky(900.0)).signal_switch_on
 
 
 def test_on_rouge_the_curve_must_carry_the_whole_run(rouge, thr):
-    ctx = heat(usable_kwh=0.0, sun_steady=True, charging_w=850.0)
+    ctx = heat(usable_kwh=12.0, full=True, sun_steady=True, charging_w=850.0)
     assert not decide(rouge, thr, LOCKED, ctx, sky(900.0, h13=300.0)).signal_switch_on
 
 

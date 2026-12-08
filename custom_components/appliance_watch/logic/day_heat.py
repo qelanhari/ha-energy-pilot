@@ -46,13 +46,13 @@ No reserve is held in the battery for the heater (no min-SoC lever): the
 house drawing on it by day is the owner's first rule — no grid while the
 panels produce — and energy the house took is energy it did not buy.
 
-On a Rouge day the brain's peak-hour lock stands, and a day heat must never
-make the house buy a peak hour. It is allowed in two cases only: the sun
-alone carries it — steady, on the curve for the whole run, and measured now —
-or sun and battery carry it *and* what is left still covers the house until
-22:00 (`covers_the_peak`: hour by hour, house profile and clim, what is
-stored again counted at the round trip, every draw with the same 10 %).
-An unread colour is not Rouge known: nothing starts.
+On a Rouge day the brain's peak-hour lock stands, and the day heat is left
+to the owner (« manuel », 08/12): the sun fills the battery for the evening
+peak, the tank is filled off-peak. One exception: a full battery with the
+sun alone carrying the run — that surplus would otherwise leave for the
+grid. A cycle already on goes on only while the evening stays covered
+until 22:00 (`covers_the_peak`). An unread colour is not Rouge known:
+nothing starts.
 
 Never while a machine still has to heat: its draw is not in the sum.
 """
@@ -498,20 +498,13 @@ def _rouge(i: water_load.Inputs, thr: water_load.Thresholds, brain: water_load.D
         return _wait(f"Rouge · plus le temps de chauffer avant {ctx.deadline:%H:%M}")
     if reserve_w > 0:
         return _wait("Rouge · une machine doit encore chauffer")
-    if _sun_alone_now(i, thr, ctx, sky, run):
+    # 08/12, the owner: on Rouge the sun goes to the battery, for the evening;
+    # a day heat is started by hand (boost). Only what it cannot hold is routed.
+    if ctx.full and _sun_alone_now(i, thr, ctx, sky, run):
         return water_load.Decision(
-            True, False, f"Rouge · 100 % solaire, fin vers {i.now + run:%H:%M}", "heat_solar")
-    # The deadline is 17:00: a better window still to come is waited for, the
-    # battery kept for the evening (07/12: started at 10:00 on the battery).
-    early = _too_early(i, thr, ctx, sky, run)
-    if early is not None:
-        return _wait(f"Rouge · {early.reason}")
-    if covers_the_peak(sky, i.now, run, ctx, thr):
-        return water_load.Decision(
-            True, False,
-            f"Rouge · soleil + batterie ({ctx.usable_kwh:.1f} kWh) : {need:.1f} kWh, "
-            f"et la soirée reste couverte jusqu'à {PEAK_END:%H:%M}", "heat_solar")
-    return _wait("Rouge · la batterie ne couvrirait plus la soirée — pas de chauffe de jour")
+            True, False, f"Rouge · batterie pleine, 100 % solaire, fin vers {i.now + run:%H:%M}",
+            "heat_solar")
+    return _wait("Rouge · chauffe de jour manuelle : le soleil remplit la batterie pour la soirée")
 
 
 __all__ = [
