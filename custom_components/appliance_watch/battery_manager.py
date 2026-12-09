@@ -26,7 +26,7 @@ from __future__ import annotations
 
 import logging
 from dataclasses import replace
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Any
 
 from homeassistant.config_entries import ConfigEntry
@@ -127,6 +127,8 @@ from .solar_router import SolarRouter
 _LOGGER = logging.getLogger(__name__)
 EVENT_BATTERY = f"{DOMAIN}_batterie"
 SAVE_DELAY_S = 60
+# After a start, how long an unread Tempo colour leaves the GX setpoint alone.
+STARTUP_GRACE = timedelta(minutes=10)
 
 
 class BatteryManager:
@@ -155,6 +157,7 @@ class BatteryManager:
         self.setpoint: Setpoint | None = None
         self.view = BatteryView()
         self.sun = SunWatch()
+        self._started = dt_util.now()
         self.steadiness = SunSteadiness()
         self._budget = WriteBudget()
         self._last_at: datetime | None = None
@@ -434,8 +437,22 @@ class BatteryManager:
             cfg=self.setpoint_config())
         if not self.driving:
             return
+        if (self.router.tempo_today() is None and local - self._started < STARTUP_GRACE
+                and self._colour_matters(local, heating)):
+            # Tempo still loading after a restart: its colour taken for Rouge
+            # spent two GX writes for one tick. The GX keeps what it has.
+            await self._drive_slot(local)
+            return
         await self._drive_setpoint(local, self.setpoint)
         await self._drive_slot(local)
+
+    def _colour_matters(self, local: datetime, heating: bool) -> bool:
+        """Whether Rouge and Bleu would want different setpoints now."""
+        def wanted(colour: str) -> float:
+            return wanted_setpoint(
+                local, healthy=self.healthy, producing=self.sun.producing, colour=colour,
+                is_hc=self._is_hc(), heating=heating, cfg=self.setpoint_config()).watts
+        return wanted("Rouge") != wanted("Bleu")
 
     async def _drive_setpoint(self, local: datetime, wanted: Setpoint) -> None:
         entity = self._read.entity(CONF_ESS_SETPOINT)
@@ -523,13 +540,10 @@ class BatteryManager:
             "entity_id": soc, "value": target}, order.reason)
 
     async def async_release(self, *, slot: bool = False) -> None:
-        """Hand the ESS back: the relaxed setpoint, whatever the write budget.
-
-        Called when the integration unloads, when Home Assistant stops and
-        when the switch goes off — the last also disarms the slot. A crash
-        gives no such chance: what then stays on the GX is bounded
-        (``battery_control.SETPOINT_BOUND_W``).
-        """
+        """Hand the ESS back: the relaxed setpoint, whatever the write budget,
+        and the slot disarmed. Only when the switch goes off: over a restart
+        the GX keeps its setpoint, which is bounded
+        (``battery_control.SETPOINT_BOUND_W``)."""
         if not self.driving:
             return
         relaxed = bounded(self.setpoint_config().relaxed_w)

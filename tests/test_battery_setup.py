@@ -270,7 +270,8 @@ async def test_the_switch_is_off_by_default_and_nothing_is_written(hass, noon):
     assert (plan.attributes["pilotage"], plan.attributes["consigne_reseau_w"]) == (False, -50.0)
 
 
-async def test_driven_the_setpoint_goes_strict_once_the_panels_have_held(hass, noon):
+async def test_driven_in_full_sun_the_setpoint_goes_strict_at_once(hass, noon):
+    # Restart audit (09/12): the on-hold left the sun relaxed 8 min per restart.
     sunny_noon(hass)
     battery_ok(hass)
     ess_as_found(hass, pv_w=2000)
@@ -278,8 +279,8 @@ async def test_driven_the_setpoint_goes_strict_once_the_panels_have_held(hass, n
     entry = await setup_entry(hass, DRIVEN)
     await battery_of(hass, entry).async_set_driving(True)
 
-    await run(hass, noon, minutes=5)
-    assert written(set_value, SETPOINT) == []
+    await run(hass, noon, minutes=1)
+    assert written(set_value, SETPOINT) == [-50.0]
     await run(hass, noon, minutes=30)
     assert written(set_value, SETPOINT) == [-50.0]
 
@@ -291,12 +292,12 @@ async def test_a_setpoint_changed_behind_its_back_is_put_right_but_not_at_once(h
     _, _, set_value = await with_time(hass)
     entry = await setup_entry(hass, DRIVEN)
     await battery_of(hass, entry).async_set_driving(True)
-    await run(hass, noon, minutes=12)
+    await run(hass, noon, minutes=1)            # strict at once, in full sun
 
     hass.states.async_set(SETPOINT, "200")
-    await run(hass, noon, minutes=10)
+    await run(hass, noon, minutes=2)            # inside the 5 min dwell
     assert written(set_value, SETPOINT) == [-50.0]
-    await run(hass, noon, minutes=25)
+    await run(hass, noon, minutes=10)
     assert written(set_value, SETPOINT) == [-50.0, -50.0]
 
 
@@ -312,7 +313,9 @@ async def test_an_alarm_keeps_the_setpoint_relaxed(hass, noon):
     assert written(set_value, SETPOINT) == []
 
 
-async def test_unloading_hands_the_relaxed_setpoint_back(hass, noon):
+async def test_a_reload_leaves_the_gx_setpoint_and_spends_no_write(hass, noon):
+    # Restart audit (09/12): released and taken back, two of the day's six
+    # writes went on every restart.
     sunny_noon(hass)
     battery_ok(hass)
     ess_as_found(hass, pv_w=2000)
@@ -321,8 +324,11 @@ async def test_unloading_hands_the_relaxed_setpoint_back(hass, noon):
     await battery_of(hass, entry).async_set_driving(True)
     await run(hass, noon, minutes=12)
 
-    assert await hass.config_entries.async_unload(entry.entry_id)
-    assert written(set_value, SETPOINT) == [-50.0, 30.0]
+    assert await hass.config_entries.async_reload(entry.entry_id)
+    await hass.async_block_till_done()
+    hass.states.async_set(SETPOINT, "-50")
+    await run(hass, noon, minutes=20)
+    assert written(set_value, SETPOINT) == [-50.0]
 
 
 async def test_switched_off_the_ess_is_as_it_was_found(hass, noon):
@@ -592,7 +598,7 @@ async def test_a_top_up_runs_on_the_boost_on_once_off_once(hass, noon, monkeypat
     assert len(written(set_value, BOOST)) == 1 and written(set_value, BOOST)[0] > 0
     assert CONTACTOR not in [call.data["entity_id"] for call in turn_on]
     hass.states.async_set(BOOST, "1")
-    await run(hass, noon, minutes=50)           # still inside the hour
+    await run(hass, noon, minutes=40)           # still inside the hour
     assert len(written(set_value, BOOST)) == 1
     await run(hass, noon, minutes=15)           # past its planned end
     assert written(set_value, BOOST)[1:] == [0.0]

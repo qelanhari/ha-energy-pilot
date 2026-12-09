@@ -54,7 +54,7 @@ from .const import (
     entry_value,
 )
 from .forecast_source import SolarForecastSource
-from .logic.battery_control import BatteryView, router_grid_w
+from .logic.battery_control import BatteryView, is_peak, router_grid_w
 from .logic.loads import pool as pool_load
 from .logic.loads import water_heater as water_load
 from .logic.pattern import expected_kwh_for_day
@@ -75,6 +75,8 @@ from .logic.thermo import energy_budget_until_morning_kwh
 from .readings import Reader, Readings
 
 _LOGGER = logging.getLogger(__name__)
+# How long our boost is kept while its entity is unread after a start.
+BOOST_UNREAD_KEPT = timedelta(minutes=30)
 
 EVENT_ROUTER = f"{DOMAIN}_routeur"
 LEGACY_WATER_DOMAIN = "dhwp_smart"
@@ -116,6 +118,7 @@ class SolarRouter:
         self.snapshot: Snapshot | None = None
         # "name: watts" per cycle reserved on the last tick, for display.
         self.running_reserves: list[str] = []
+        self._started = dt_util.utcnow()
 
     # ------------------------------------------------------------ settings
 
@@ -153,7 +156,7 @@ class SolarRouter:
     # --------------------------------------------------------- persistence
 
     async def async_load(self) -> None:
-        self.memory = from_dict(await self._store.async_load())
+        self.memory = from_dict(await self._store.async_load(), dt_util.utcnow())
         if self.memory.water.pattern.samples_n == 0:
             await self._adopt_legacy_pattern()
 
@@ -205,6 +208,15 @@ class SolarRouter:
     def _is_on(self, key: str) -> bool | None:
         return self._read.is_on(key)
 
+    def is_hc(self, local: datetime) -> bool:
+        """Off-peak by the tariff's sensor; unread (Tempo still loading after a
+        restart), by the clock: taken for peak, it cut a night cycle at 03:05
+        and stopped the winter top-up."""
+        hc = self._is_on(CONF_TEMPO_HC)
+        if hc is None and not self._entity(CONF_TEMPO_HC):
+            return False   # no off-peak tariff configured
+        return not is_peak(local, hc)
+
     def tempo_today(self) -> str | None:
         """Bleu without Tempo configured; None when configured but unread."""
         if not self._entity(CONF_TEMPO_COLOR):
@@ -236,7 +248,8 @@ class SolarRouter:
             return
         grid = self._watts(CONF_GRID)
         speed = self._float(CONF_POOL_SPEED)
-        if grid is None or speed is None:
+        if grid is None or speed is None or self._is_on(CONF_CONTACTOR) is None:
+            # An unread contactor would read as cut, and its hold restart.
             # Deciding on a missing meter, or a pump read as speed 0, is how
             # the old brains ping-ponged: hold everything until they return.
             return
@@ -328,7 +341,7 @@ class SolarRouter:
         garage = self._float(CONF_GARAGE_TEMP)
         heater_w = self._watts(CONF_HEATER_POWER) or 0.0
         tempo = self.tempo_today()
-        is_hc = self._is_on(CONF_TEMPO_HC) is True
+        is_hc = self.is_hc(local)
         memory.meter(self._float(CONF_HEATER_ENERGY), grid_raw, heater_w, tempo, is_hc)
         usage = expected_kwh_for_day(memory.pattern, local.weekday(),
                                      outdoor if outdoor is not None else 15.0)
@@ -385,7 +398,7 @@ class SolarRouter:
             v3_started_at=memory.v3_started_at,
             v3_last_ended_at=memory.v3_last_ended_at,
             tempo_color=self.tempo_today(),
-            is_hc=self._is_on(CONF_TEMPO_HC) is True, season=memory.season,
+            is_hc=self.is_hc(now), season=memory.season,
             filtered_today_min=filtered_min,
             stirred_today_min=memory.stirred_min,
             force_skim_requested=memory.skim_requested,
@@ -450,6 +463,11 @@ class SolarRouter:
                                  reason)
             return
         if not memory.boost_requested:
+            return
+        if current is None and dt_util.utcnow() - self._started < BOOST_UNREAD_KEPT:
+            # Unread (Overkiz still loading): ours is kept, to cancel once read.
+            # Not for ever: after a long outage, a boost read back may be the
+            # owner's, and the router never cuts one it did not launch.
             return
         memory.boost_requested = False
         if running:

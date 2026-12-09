@@ -103,20 +103,29 @@ def feed(watch: SunWatch, start: datetime, minutes: int, pv_w: float | None) -> 
     return watch.producing
 
 
+def test_after_a_start_the_first_level_is_taken_as_it_is():
+    # A restart in full sun no longer waits the on-hold relaxed.
+    assert feed(SunWatch(), at(13), 0, 2000.0) is True
+
+
+def test_after_a_start_a_dark_level_is_not_production():
+    assert feed(SunWatch(), at(13), 0, 20.0) is False
+
+
 def test_production_must_hold_before_it_counts():
-    watch = SunWatch()
+    watch = SunWatch(read=True)
     assert feed(watch, at(8), 9, 200.0) is False
     assert feed(watch, at(8), 10, 200.0) is True
 
 
 def test_a_passing_dip_does_not_end_the_day():
-    watch = SunWatch(producing=True)
+    watch = SunWatch(producing=True, read=True)
     assert feed(watch, at(13), 4, 20.0) is True
 
 
 def test_dusk_ends_it_within_five_minutes():
     """06/12: 30 min under 50 W left the battery exporting at dusk."""
-    watch = SunWatch(producing=True)
+    watch = SunWatch(producing=True, read=True)
     assert feed(watch, at(17), 5, 80.0) is False
 
 
@@ -126,21 +135,21 @@ def test_it_stops_before_the_export_exceeds_the_panels():
 
 
 def test_a_level_between_the_thresholds_changes_nothing():
-    watch = SunWatch()
+    watch = SunWatch(read=True)
     assert feed(watch, at(8), 120, 120.0) is False
-    watch = SunWatch(producing=True)
+    watch = SunWatch(producing=True, read=True)
     assert feed(watch, at(8), 120, 120.0) is True
 
 
 def test_a_flicker_restarts_the_clock():
-    watch = SunWatch()
+    watch = SunWatch(read=True)
     feed(watch, at(8), 8, 200.0)
     feed(watch, at(8, 9), 1, 20.0)
     assert feed(watch, at(8, 11), 8, 200.0) is False
 
 
 def test_an_unread_meter_leaves_things_as_they_are():
-    watch = SunWatch(producing=True)
+    watch = SunWatch(producing=True, read=True)
     assert feed(watch, at(13), 60, None) is True
 
 

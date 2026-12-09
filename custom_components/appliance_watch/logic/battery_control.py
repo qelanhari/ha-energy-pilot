@@ -173,15 +173,21 @@ def is_peak(now: datetime, is_hc: bool | None) -> bool:
 
 @dataclass
 class SunWatch:
-    """Whether the panels produce, once their level has held. Not persisted."""
+    """Whether the panels produce, once their level has held. Not persisted:
+    the first reading is taken as it is, so a restart in full sun does not
+    wait the on-hold relaxed."""
 
     producing: bool = False
     since: datetime | None = None     # when the level first contradicted `producing`
+    read: bool = False                # a level has been seen since the start
 
     def feed(self, now: datetime, pv_w: float | None, cfg: SetpointConfig) -> bool:
         """An unread meter leaves things as they are, and restarts the clock."""
         if pv_w is None:
             self.since = None
+            return self.producing
+        if not self.read:
+            self.read, self.producing = True, pv_w >= cfg.pv_on_w
             return self.producing
         contradicts = pv_w < cfg.pv_off_w if self.producing else pv_w >= cfg.pv_on_w
         if not contradicts:

@@ -83,11 +83,11 @@ class WaterMemory:
     boost_requested: bool = False
     # End of the short boost cycle under way, decided once at its start.
     boost_until: datetime | None = None
-    # A night start held back by the subscription (not persisted: a restart
-    # meets the checkpoints afresh).
+    # A night start held back by the subscription; the night decision behind
+    # the contactor now closed, and one cut by someone else inside its hold,
+    # to restart. Persisted, for the night only (``NIGHT_KEPT``): a restart
+    # at 03:00 must not forget a deferred or cut cycle.
     hc_deferred: water_load.Decision | None = None
-    # The night decision behind the contactor now closed, and one cut by
-    # someone else inside its hold, to restart (neither persisted).
     hc_cycle: water_load.Decision | None = None
     hc_rearm: water_load.Decision | None = None
     boosts_today: int = 0
@@ -243,6 +243,35 @@ class RouterMemory:
 # ------------------------------------------------------------- persistence
 
 
+# How long the night's decisions and the smoothed grid outlive a stop.
+NIGHT_KEPT = timedelta(hours=2)
+GRID_KEPT = timedelta(minutes=5)
+
+
+def _decision_as_dict(decision: water_load.Decision | None) -> dict[str, Any] | None:
+    if decision is None:
+        return None
+    return {"on": decision.signal_switch_on, "boost": decision.boost_mode_on,
+            "reason": decision.reason, "action": decision.action,
+            "boost_until": _iso(decision.boost_until)}
+
+
+def _decision(data: Any) -> water_load.Decision | None:
+    if not isinstance(data, dict) or not isinstance(data.get("action"), str):
+        return None
+    return water_load.Decision(
+        signal_switch_on=bool(data.get("on")), boost_mode_on=bool(data.get("boost")),
+        reason=str(data.get("reason", "")), action=data["action"],
+        boost_until=_when(data.get("boost_until")))
+
+
+def _fresh(seen_at: datetime | None, now: datetime | None, kept: timedelta) -> bool:
+    """Saved recently enough to be trusted; anything goes without a clock."""
+    if now is None:
+        return True
+    return seen_at is not None and now - seen_at <= kept
+
+
 def _iso(value: datetime | date | None) -> str | None:
     return value.isoformat() if value else None
 
@@ -280,6 +309,7 @@ def as_dict(memory: RouterMemory) -> dict[str, Any]:
     return {
         "piloting": memory.piloting,
         "grid_smooth_w": memory.grid_smooth_w,
+        "seen_at": _iso(memory.grid_at),
         "water": {
             "mode": water.mode,
             "pattern": {"daily_kwh_ema": list(water.pattern.daily_kwh_ema),
@@ -297,6 +327,9 @@ def as_dict(memory: RouterMemory) -> dict[str, Any]:
             "day_kwh": water.day_kwh,
             "outdoor_sum": water.outdoor_sum,
             "outdoor_count": water.outdoor_count,
+            "hc_deferred": _decision_as_dict(water.hc_deferred),
+            "hc_cycle": _decision_as_dict(water.hc_cycle),
+            "hc_rearm": _decision_as_dict(water.hc_rearm),
         },
         "pool": {
             "mode": pool.mode,
@@ -312,19 +345,26 @@ def as_dict(memory: RouterMemory) -> dict[str, Any]:
     }
 
 
-def from_dict(data: dict[str, Any] | None) -> RouterMemory:
+def from_dict(data: dict[str, Any] | None, now: datetime | None = None) -> RouterMemory:
     """Restore, tolerating anything missing: an empty store is a fresh start.
 
-    Deliberately not restored: when the grid was last smoothed, and the start
-    of an abundant-surplus streak. They describe the last minutes, and after
-    a restart they would be a lie.
+    Given ``now``, what describes the last minutes is dropped once stale: the
+    smoothed grid after ``GRID_KEPT`` (a −2.5 kW mean from before a long stop
+    closed the contactor on an import), the night's decisions after
+    ``NIGHT_KEPT``. Never restored: the start of an abundant-surplus streak.
     """
     data = data or {}
     water, pool = data.get("water") or {}, data.get("pool") or {}
     cycle = water.get("cycle") or {}
+    seen_at = _when(data.get("seen_at"))
+    night = _fresh(seen_at, now, NIGHT_KEPT)
     return RouterMemory(
         piloting=bool(data.get("piloting", False)),
-        grid_smooth_w=data.get("grid_smooth_w"),
+        grid_smooth_w=(data.get("grid_smooth_w") if _fresh(seen_at, now, GRID_KEPT)
+                       else None),
+        # Restored, so that a save before the first reading keeps the stamp
+        # (an Options reload at 03:00 with the meter still unread).
+        grid_at=seen_at,
         water=WaterMemory(
             mode=water.get("mode") if water.get("mode") in water_load.MODES
             else water_load.MODE_AUTO,
@@ -343,6 +383,9 @@ def from_dict(data: dict[str, Any] | None) -> RouterMemory:
             day_kwh=float(water.get("day_kwh", 0.0)),
             outdoor_sum=float(water.get("outdoor_sum", 0.0)),
             outdoor_count=int(water.get("outdoor_count", 0)),
+            hc_deferred=_decision(water.get("hc_deferred")) if night else None,
+            hc_cycle=_decision(water.get("hc_cycle")) if night else None,
+            hc_rearm=_decision(water.get("hc_rearm")) if night else None,
         ),
         pool=PoolMemory(
             mode=pool.get("mode") if pool.get("mode") in pool_load.MODES

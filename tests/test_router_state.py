@@ -172,3 +172,39 @@ class TestNightCut:
         memory.contactor_observed(self.T0 + timedelta(minutes=40), False, 120)
         memory.contactor_changed(self.T0 + timedelta(minutes=41), True)
         assert memory.hc_rearm is None
+
+
+# --- restart (Fable's review of 0.21.2) ---------------------------------------
+
+def _night_memory(seen: datetime) -> dict:
+    from logic.loads.water_heater import Decision
+    memory = RouterMemory(grid_smooth_w=-2500.0, grid_at=seen)
+    memory.water.hc_deferred = Decision(True, False, "nuit reportée", "heat_hc")
+    memory.water.hc_rearm = Decision(True, True, "relance", "heat_hc")
+    return as_dict(memory)
+
+
+SEEN = datetime(2026, 12, 10, 2, 0, tzinfo=timezone.utc)
+
+
+def test_the_night_decisions_survive_a_restart():
+    restored = from_dict(_night_memory(SEEN), SEEN + timedelta(minutes=30))
+    assert restored.water.hc_deferred.reason == "nuit reportée"
+
+
+def test_the_night_decisions_are_dropped_after_two_hours():
+    assert from_dict(_night_memory(SEEN), SEEN + timedelta(hours=3)).water.hc_rearm is None
+
+
+def test_the_smoothed_grid_is_kept_five_minutes():
+    assert from_dict(_night_memory(SEEN), SEEN + timedelta(minutes=4)).grid_smooth_w == -2500.0
+
+
+def test_the_smoothed_grid_is_dropped_after_five_minutes():
+    assert from_dict(_night_memory(SEEN), SEEN + timedelta(minutes=6)).grid_smooth_w is None
+
+
+def test_a_save_before_the_first_reading_keeps_the_night():
+    # Options reload at 03:00 with the meter still unread: saved again unchanged.
+    twice = as_dict(from_dict(_night_memory(SEEN), SEEN + timedelta(minutes=10)))
+    assert from_dict(twice, SEEN + timedelta(minutes=20)).water.hc_deferred is not None

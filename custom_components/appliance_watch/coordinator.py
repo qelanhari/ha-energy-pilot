@@ -13,7 +13,6 @@ from datetime import datetime, timedelta
 from typing import Any
 
 from homeassistant.config_entries import ConfigEntry
-from homeassistant.const import EVENT_HOMEASSISTANT_STOP
 from homeassistant.core import Event, HomeAssistant, callback
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.event import (
@@ -206,8 +205,6 @@ class ApplianceCoordinator(DataUpdateCoordinator[dict[str, WatcherState]]):
                    self._washer_entities.total,
                    # Arming is worth an immediate look, not the next tick.
                    self._washer_entities.remote]
-        self._unsubscribe.append(
-            self.hass.bus.async_listen_once(EVENT_HOMEASSISTANT_STOP, self._on_stop))
         watched = [entity for entity in sources if entity]
         self._unsubscribe.append(
             async_track_state_change_event(self.hass, watched, self._on_reading))
@@ -215,12 +212,10 @@ class ApplianceCoordinator(DataUpdateCoordinator[dict[str, WatcherState]]):
             async_track_time_interval(self.hass, self._on_tick,
                                       timedelta(seconds=TICK_SECONDS)))
 
-    async def _on_stop(self, _event: Event) -> None:
-        """Home Assistant stops: the ESS gets its relaxed setpoint back."""
-        await self.battery.async_release()
-
     async def async_teardown(self) -> None:
-        await self.battery.async_release()
+        # The GX keeps its setpoint over a stop or a reload: handing it back
+        # and taking it again cost two of the day's writes per restart, and
+        # left the sun relaxed meanwhile. What stays is bounded (−20 W).
         await self.battery.async_flush()
         await self.router.async_flush()
         self.indicator.teardown()

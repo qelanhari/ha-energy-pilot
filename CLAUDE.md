@@ -62,6 +62,22 @@ first refresh, and its start is `ends_at - total`.
 Also not persisted: rolling windows and hysteresis timers. They describe the
 last few minutes; an hour later they are a lie.
 
+**A restart must not change a plan** (audit of 09/12, `tests/test_restart.py`).
+Tempo, Overkiz, the GX and the forecast load after us; on the first ticks:
+- an unread off-peak sensor is read from the clock (22:00–06:00), never as
+  peak: taken for peak, it cut a night cycle at 03:05 (not configured: no
+  off-peak at all);
+- an unread contactor holds the router, like an unread meter;
+- our boost is kept while its entity is unread, for 30 min after a start,
+  and cancelled once read;
+- the router's night decisions (deferred, under way, to relaunch) are
+  persisted for 2 h; the smoothed grid for 5 min;
+- the GX keeps its setpoint over a stop or a reload (no release: two of the
+  day's six writes per restart), the first PV reading is taken as it is, and
+  an unread Tempo colour leaves the setpoint alone for 10 min after a start,
+  when Rouge and Bleu would want different ones;
+- the forecast curve is asked again every minute until it is read.
+
 `_save_state()` is called on every finish, not only at the end of a cycle of the
 main loop — most early returns never reach the bottom.
 

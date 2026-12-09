@@ -23,6 +23,7 @@ _LOGGER = logging.getLogger(__name__)
 
 # The sources refresh hourly at best; asking more often only costs.
 REFRESH = timedelta(minutes=15)
+RETRY = timedelta(minutes=1)
 FORECAST_DOMAINS = ("open_meteo_solar_forecast", "forecast_solar")
 
 
@@ -34,14 +35,18 @@ class SolarForecastSource:
         self.entry = entry
         self.curve: Curve = {}
         self._fetched_at: datetime | None = None
+        self._warned = False
 
     @property
     def entry_id(self) -> str | None:
         return entry_value(self.entry, CONF_SOLAR_FORECAST_ENTRY) or None
 
     async def refresh(self, now: datetime) -> Curve:
-        """The curve, fetched again once it is older than the refresh period."""
-        if self._fetched_at is not None and now - self._fetched_at < REFRESH:
+        """The curve, fetched again once it is older than the refresh period;
+        until one is read (the forecast integration loads after us on a
+        restart), every minute rather than every 15."""
+        period = REFRESH if self.curve else RETRY
+        if self._fetched_at is not None and now - self._fetched_at < period:
             return self.curve
         self._fetched_at = now
         source = self.hass.config_entries.async_get_entry(self.entry_id or "")
@@ -55,10 +60,14 @@ class SolarForecastSource:
         except (HomeAssistantError, IntegrationNotFound, ImportError,
                 AttributeError, KeyError, ValueError) as err:
             # A curve that cannot be read falls back to the daily totals.
-            _LOGGER.warning("Routeur : courbe solaire illisible (%s) : %s", source.domain, err)
+            # Asked every minute until read: warned once, not every time.
+            log = _LOGGER.debug if self._warned else _LOGGER.warning
+            self._warned = True
+            log("Routeur : courbe solaire illisible (%s) : %s", source.domain, err)
             return self.curve
         curve = parse_wh_hours((payload or {}).get("wh_hours"))
         self.curve = {dt_util.as_local(hour): wh for hour, wh in curve.items()}
+        self._warned = False
         return self.curve
 
 
