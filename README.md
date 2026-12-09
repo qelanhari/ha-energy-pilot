@@ -607,9 +607,27 @@ Each change of plan, and each command sent, fires `appliance_watch_batterie`
 Options → « Planificateur clim »: which zone is the salon, the bureau, the
 parents' and the children's rooms; the house's presence and mine; the work
 calendar, the cowork calendar (« Cowork » events) and the children's; the
-salon's lights and TV. Without the salon's zone it is off. **It writes
-nothing to the clim** (0.23): « Plan clim » shows each room's setpoint now,
-why, and its next steps, next to what the old automations do.
+salon's lights and TV; extra windows for the salon (open plan). Without the
+salon's zone it is off. « Plan clim » shows each room's setpoint now, why,
+and its next steps.
+
+**Driving** (0.25, « Pilotage clim », off by default): each minute, a zone
+whose setpoint differs from the plan is written — setpoint then mode, every
+zone of the tick together (one Overkiz batch). Below the zone's minimum
+(the 12 °C frost guard) the zone is off. Never while the master is not
+heating (cooling is not planned). Left alone:
+
+- **a zone changed by anyone else** (Home app, Atlantic app, wall unit): kept
+  until the plan's next transition, 4 h at most, or until everyone leaves;
+  « Reprendre l'auto » ends every override now. A value back to what it was
+  before our write is a write that failed: retried, not an override;
+- **an open window** in its area (and the salon's extra ones): never turned
+  on nor written; the window automations cutting it is no override;
+- 5 min after a write (Overkiz echo), on/off once per 30 min, 6 writes per
+  zone per hour.
+
+Turning it on means disabling the old `heating_*` automations: two brains
+would fight over the same zones.
 
 - **Who is home**, quarter by quarter over 24 h: presence and mine now;
   then Chloé away during her work (± her commute), the children at school on

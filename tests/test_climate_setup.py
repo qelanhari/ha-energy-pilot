@@ -12,6 +12,8 @@ from test_setup import DATA, entity_id, setup_entry
 
 from custom_components.appliance_watch.const import (
     CONF_CHLOE_WORK,
+    CONF_CLIM_MODE,
+    CONF_SALON_WINDOWS,
     CONF_PRESENCE,
     CONF_TRIP_CALENDAR,
     CONF_ZONE_KIDS,
@@ -154,3 +156,58 @@ async def test_an_unreadable_calendar_keeps_the_trip(hass, tuesday_noon):
     planner._events_at = None
     await run(hass, tuesday_noon, 1)
     assert planner.away is True
+
+
+MASTER = "climate.zone_control"
+WINDOW = "binary_sensor.porte_fenetre_salon"
+DRIVEN = {**PLANNED, CONF_CLIM_MODE: MASTER, CONF_SALON_WINDOWS: [WINDOW]}
+
+
+def writes(hass) -> list[ServiceCall]:
+    written: list[ServiceCall] = []
+    for service in ("set_temperature", "set_hvac_mode"):
+        hass.services.async_register("climate", service, written.append)
+    return written
+
+
+async def driven(hass, freezer, *, master: str = "heat", window: str = "off"):
+    await hass.config.async_set_time_zone("Europe/Paris")
+    house(hass)
+    hass.states.async_set(MASTER, master)
+    hass.states.async_set(WINDOW, window)
+    calendar(hass, [])
+    written = writes(hass)
+    entry = await setup_entry(hass, DRIVEN)
+    switch = entity_id(hass, entry, "pilotage_clim")
+    await hass.services.async_call("switch", "turn_on", {"entity_id": switch}, blocking=True)
+    await run(hass, freezer, 2)
+    return entry, written
+
+
+async def test_driving_is_off_until_turned_on(hass, tuesday_noon):
+    entry = await setup_entry(hass, DRIVEN)
+    assert hass.states.get(entity_id(hass, entry, "pilotage_clim")).state == "off"
+
+
+async def test_driving_writes_the_plan(hass, tuesday_noon):
+    """Tuesday noon, Chloé at work: the salon on its 20 °C."""
+    _, written = await driven(hass, tuesday_noon)
+    assert {(c.data["entity_id"], c.data.get("temperature")) for c in written
+            if c.service == "set_temperature"} >= {(SALON, 20.0)}
+
+
+async def test_nothing_is_written_while_the_master_does_not_heat(hass, tuesday_noon):
+    _, written = await driven(hass, tuesday_noon, master="cool")
+    assert written == []
+
+
+async def test_an_open_window_keeps_the_salon_untouched(hass, tuesday_noon):
+    _, written = await driven(hass, tuesday_noon, window="on")
+    assert [c for c in written if c.data["entity_id"] == SALON] == []
+
+
+async def test_driving_survives_a_reload(hass, tuesday_noon):
+    entry, _ = await driven(hass, tuesday_noon)
+    assert await hass.config_entries.async_reload(entry.entry_id)
+    await hass.async_block_till_done()
+    assert hass.data[DOMAIN][entry.entry_id].driver.driving is True

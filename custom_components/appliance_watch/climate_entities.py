@@ -10,13 +10,16 @@ from datetime import time
 from typing import Any
 
 from homeassistant.components.binary_sensor import BinarySensorDeviceClass, BinarySensorEntity
+from homeassistant.components.button import ButtonEntity
 from homeassistant.components.number import NumberEntity, NumberMode
 from homeassistant.components.select import SelectEntity
 from homeassistant.components.sensor import SensorEntity
+from homeassistant.components.switch import SwitchEntity
 from homeassistant.components.time import TimeEntity
 from homeassistant.const import EntityCategory, UnitOfPower, UnitOfTemperature, UnitOfTime
 from homeassistant.util import dt as dt_util
 
+from .climate_driver import ClimateDriver
 from .climate_planner import NUMBER_SETTINGS, TIME_SETTINGS, VACATION_MODES, ClimatePlanner
 from .const import CLIMATE
 from .coordinator import ApplianceCoordinator
@@ -33,6 +36,10 @@ class ClimateEntity(ApplianceEntity):
     @property
     def planner(self) -> ClimatePlanner:
         return self.coordinator.planner
+
+    @property
+    def driver(self) -> ClimateDriver:
+        return self.coordinator.driver
 
 
 def _short(zone: str) -> str:
@@ -74,8 +81,12 @@ class PlanSensor(ClimateEntity, SensorEntity):
     @property
     def extra_state_attributes(self) -> dict[str, Any]:
         planner, occ = self.planner, self.planner.occupancy
-        attributes: dict[str, Any] = {_short(zone): _zone(plan)
-                                      for zone, plan in planner.plans.items()}
+        driver = self.driver
+        attributes: dict[str, Any] = {}
+        for zone, plan in planner.plans.items():
+            attributes[_short(zone)] = _zone(plan)
+            if driver.driving:
+                attributes[_short(zone)]["pilotage"] = driver.status.get(zone)
         if occ is not None:
             today = occ.now.date()
             attributes["maison_occupee"] = occ.inputs.home
@@ -84,7 +95,7 @@ class PlanSensor(ClimateEntity, SensorEntity):
             attributes["retour_enfants"] = (f"{occ.kids_back(today):%H:%M}"
                                             if occ.school_day(today) else None)
             attributes["coucher_salon"] = f"{occ.salon_bedtime(today):%H:%M}"
-        attributes["pilotage"] = "observation"
+        attributes["pilotage"] = "actif" if driver.driving else "observation"
         return attributes
 
 
@@ -149,6 +160,39 @@ class VacationModeSelect(ClimateEntity, SelectEntity):
         self.async_write_ha_state()
 
 
+class DrivingSwitch(ClimateEntity, SwitchEntity):
+    """Off: the plan is shown, nothing written. Kept across restarts."""
+
+    _attr_icon = "mdi:home-thermometer-outline"
+
+    def __init__(self, coordinator: ApplianceCoordinator) -> None:
+        super().__init__(coordinator, "pilotage_clim")
+
+    @property
+    def is_on(self) -> bool:
+        return self.driver.driving
+
+    async def async_turn_on(self, **kwargs: Any) -> None:
+        await self.driver.async_set_driving(True)
+        self.async_write_ha_state()
+
+    async def async_turn_off(self, **kwargs: Any) -> None:
+        await self.driver.async_set_driving(False)
+        self.async_write_ha_state()
+
+
+class ResumeButton(ClimateEntity, ButtonEntity):
+    """Every zone back to the plan, overrides ended."""
+
+    _attr_icon = "mdi:restore"
+
+    def __init__(self, coordinator: ApplianceCoordinator) -> None:
+        super().__init__(coordinator, "reprendre_auto")
+
+    async def async_press(self) -> None:
+        await self.driver.async_resume()
+
+
 class SettingTime(ClimateEntity, TimeEntity):
     _attr_entity_category = EntityCategory.CONFIG
 
@@ -210,6 +254,14 @@ def climate_binary_sensors(coordinator: ApplianceCoordinator) -> list[BinarySens
     if not coordinator.planner.configured:
         return []
     return [ClimWithoutDemandSensor(coordinator), VacationSensor(coordinator)]
+
+
+def climate_switches(coordinator: ApplianceCoordinator) -> list[SwitchEntity]:
+    return [DrivingSwitch(coordinator)] if coordinator.planner.configured else []
+
+
+def climate_buttons(coordinator: ApplianceCoordinator) -> list[ButtonEntity]:
+    return [ResumeButton(coordinator)] if coordinator.planner.configured else []
 
 
 def climate_selects(coordinator: ApplianceCoordinator) -> list[SelectEntity]:

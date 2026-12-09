@@ -163,7 +163,8 @@
           "kids_calendars": "Calendriers des enfants (absences)",
           "salon_lights": "Lumières du salon (toutes éteintes le soir = coucher)",
           "salon_tv_entity": "TV du salon (en lecture = pas couché)",
-          "trip_calendar": "Calendrier des vacances (« Vacances … » sur la journée entière)"
+          "trip_calendar": "Calendrier des vacances (« Vacances … » sur la journée entière)",
+          "salon_windows": "Fenêtres en plus pour le salon (pièce ouverte)"
         }
       }
     }
@@ -201,6 +202,9 @@
       },
       "lancer_lave_linge": {
         "name": "Lancer le lave-linge maintenant"
+      },
+      "reprendre_auto": {
+        "name": "Reprendre l'auto"
       }
     },
     "sensor": {
@@ -347,6 +351,9 @@
       },
       "pilotage_batterie": {
         "name": "Pilotage"
+      },
+      "pilotage_clim": {
+        "name": "Pilotage clim"
       }
     },
     "select": {

@@ -163,7 +163,8 @@
           "kids_calendars": "Children's calendars (away)",
           "salon_lights": "Living room lights (all off in the evening = bedtime)",
           "salon_tv_entity": "Living room TV (playing = not in bed)",
-          "trip_calendar": "Holiday calendar (all-day « Vacances … » events)"
+          "trip_calendar": "Holiday calendar (all-day « Vacances … » events)",
+          "salon_windows": "Extra windows for the living room (open plan)"
         }
       }
     }
@@ -201,6 +202,9 @@
       },
       "lancer_lave_linge": {
         "name": "Start the washer now"
+      },
+      "reprendre_auto": {
+        "name": "Back to auto"
       }
     },
     "sensor": {
@@ -347,6 +351,9 @@
       },
       "pilotage_batterie": {
         "name": "Driving"
+      },
+      "pilotage_clim": {
+        "name": "Clim driving"
       }
     },
     "select": {

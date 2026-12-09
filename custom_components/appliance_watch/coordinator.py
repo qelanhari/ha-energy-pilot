@@ -25,6 +25,7 @@ from homeassistant.helpers.update_coordinator import DataUpdateCoordinator
 from homeassistant.util import dt as dt_util
 
 from .battery_manager import BatteryManager
+from .climate_driver import ClimateDriver
 from .climate_planner import ClimatePlanner
 from .const import (
     CONF_DISHWASHER_NOMINAL,
@@ -169,6 +170,7 @@ class ApplianceCoordinator(DataUpdateCoordinator[dict[str, WatcherState]]):
         self.router = SolarRouter(hass, entry, self._state, self.forecast)
         self.battery = BatteryManager(hass, entry, self._state, self.router)
         self.planner = ClimatePlanner(hass, entry, self._state, self.battery)
+        self.driver = ClimateDriver(hass, entry, self.planner)
         self.indicator = Indicator(hass, entry)
         self.states: dict[str, WatcherState] = {
             watcher: WatcherState(appliance=watcher)
@@ -190,6 +192,7 @@ class ApplianceCoordinator(DataUpdateCoordinator[dict[str, WatcherState]]):
         await self.router.async_load()
         await self.battery.async_load()
         await self.planner.async_load()
+        await self.driver.async_load()
         await self.indicator.async_setup()
         self._washer_entities = self._find_washer_entities()
         self.solar.remote = self._washer_entities.remote
@@ -222,6 +225,7 @@ class ApplianceCoordinator(DataUpdateCoordinator[dict[str, WatcherState]]):
         await self.battery.async_flush()
         await self.router.async_flush()
         await self.planner.async_flush()
+        await self.driver.async_flush()
         self.indicator.teardown()
         while self._unsubscribe:
             self._unsubscribe.pop()()
@@ -375,6 +379,8 @@ class ApplianceCoordinator(DataUpdateCoordinator[dict[str, WatcherState]]):
         await self.battery.process(now)
         # After the battery: the rooms it learned and its SoC.
         await self.planner.process(now)
+        # Last: the plan just made, written if driving is on.
+        await self.driver.process(now)
 
     def _unidentified_w(self) -> float | None:
         """The residual less the dishwasher's own step: the house's base draw."""

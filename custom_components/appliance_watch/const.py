@@ -151,6 +151,7 @@ CONF_KIDS_CALENDARS: Final = "kids_calendars"
 CONF_SALON_LIGHTS: Final = "salon_lights"
 CONF_SALON_TV: Final = "salon_tv_entity"
 CONF_TRIP_CALENDAR: Final = "trip_calendar"
+CONF_SALON_WINDOWS: Final = "salon_windows"
 
 # Detection knobs surfaced in the Options flow. Their defaults live in the
 # logic dataclasses; see README.md for the traces they were measured from.

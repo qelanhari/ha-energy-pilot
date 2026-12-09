@@ -11,6 +11,7 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
 from .battery_entities import battery_switches
+from .climate_entities import climate_switches
 from .const import DOMAIN, WASHER
 from .coordinator import ApplianceCoordinator
 from .entity import ApplianceEntity
@@ -26,6 +27,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry,
     if coordinator.indicator.configured:
         entities.append(IndicatorSwitch(coordinator))
     entities += battery_switches(coordinator)
+    entities += climate_switches(coordinator)
     async_add_entities(entities)
 
 
