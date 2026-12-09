@@ -401,7 +401,9 @@ class BatteryManager:
         sky = self.router.sky
         draw = self._clim_draw(local)
         self.clim_profile = draw if isinstance(draw, ClimProfile) else None
-        night = draw if self.clim_night_w is not None else None
+        mode = mode_of(self._read.text(CONF_CLIM_MODE))
+        known = self.clim_night_w is not None or self.clim.knows_night(local, mode)
+        night = draw if known else None
         self.need = night_need(local, sky, night) if sky else None
         if not self.has_battery:
             return

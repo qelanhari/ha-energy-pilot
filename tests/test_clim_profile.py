@@ -291,3 +291,20 @@ def test_the_learned_evening_empties_the_battery():
 def test_a_flat_clim_of_the_same_day_level_lasts():
     assert lasts_the_peak(_sky(), MONDAY.replace(hour=14), timedelta(hours=1),
                           _ctx(_flat(500.0, 900.0)), 2000.0) is True
+
+
+def test_the_night_is_known_once_its_hours_are_learned():
+    assert _learned().knows_night(MONDAY.replace(hour=13), HEAT)
+
+
+def test_the_night_is_not_known_before():
+    assert not ClimModel().knows_night(MONDAY.replace(hour=13), HEAT)
+
+
+def test_by_day_the_night_need_comes_from_the_learned_hours():
+    # 08/12: the night bin at noon's outdoor never seen, the need unknown all day.
+    model = _learned()
+    noon = MONDAY.replace(hour=13)
+    assert model.expected_w(12.0, HEAT, night=True) is None
+    profile = model.profile(noon, 12.0, HEAT, None)
+    assert night_need(noon, _sky(), profile) is not None

@@ -24,10 +24,11 @@ twice that usual gap: no extrapolation the hour has not seen.
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Any
 
-from .clim_profile import DAY_TYPES, ClimProfile, day_type, hour_start, is_night, night_hour
+from .clim_profile import (NIGHT_END_H, NIGHT_START_H, DAY_TYPES, ClimProfile, day_type,
+                           hour_start, is_night, night_hour)
 
 HEAT = "heat"
 COOL = "cool"
@@ -163,6 +164,18 @@ class ClimModel:
         gap = min(max(known.degrees + anomaly, known.degrees / MAX_SCALE, MIN_DEGREES),
                   known.degrees * MAX_SCALE)
         return known.w_per_c * gap
+
+    def knows_night(self, now: datetime, mode: str | None) -> bool:
+        """Every hour of the coming (or current) night learned: its need can
+        be planned from them by day, when the night bin at the day's outdoor
+        has never been seen (unknown all day from 08/12 07:40)."""
+        if mode not in (HEAT, COOL):
+            return False
+        start = now.replace(hour=NIGHT_START_H, minute=0, second=0, microsecond=0)
+        if now.hour < NIGHT_END_H:
+            start -= timedelta(days=1)
+        hours = (start + timedelta(hours=h) for h in range(24 - NIGHT_START_H + NIGHT_END_H))
+        return all(self._known(mode, day_type(at), at.hour) is not None for at in hours)
 
     def anomaly(self, now: datetime, outdoor_c: float | None, mode: str) -> float:
         """How much colder (warmer, cooling) than usual it is now, in degrees.
