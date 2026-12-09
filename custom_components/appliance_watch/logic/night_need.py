@@ -6,7 +6,8 @@ Three parts, each from its own measurement:
 
 * the house's base draw, the learned hourly profile (`SkyMemory.house_w`),
   which already excludes every metered load;
-* the clim, from its own model (`logic.climate_model`);
+* the clim, from its own model (`logic.climate_model`), hour by hour
+  (`logic.clim_profile`);
 * loads already planned for the night (the heater's off-peak cycle, the
   pool's winter top-up), given by the caller in kWh.
 
@@ -21,6 +22,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 
+from .clim_profile import ClimDraw, kwh_between
 from .solar_curve import Sky
 
 # How far ahead the sun is looked for: tomorrow, whatever the hour now.
@@ -77,14 +79,13 @@ class NightNeed:
         return self.house_kwh + self.clim_kwh + self.planned_kwh
 
 
-def night_need(now: datetime, sky: Sky, clim_w: float | None,
+def night_need(now: datetime, sky: Sky, clim: ClimDraw | None,
                planned_kwh: float = 0.0) -> NightNeed | None:
     """The coming night; None while the clim or the night's bounds are unknown."""
     window = night_window(sky, now)
-    if window is None or clim_w is None:
+    if window is None or clim is None:
         return None
     start, until = window
-    hours = (until - start).total_seconds() / 3600
     return NightNeed(house_kwh=house_kwh(sky.house_w, start, until),
-                     clim_kwh=clim_w * hours / 1000,
+                     clim_kwh=kwh_between(clim, start, until),
                      planned_kwh=planned_kwh, start=start, until=until)

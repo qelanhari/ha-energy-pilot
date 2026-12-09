@@ -118,6 +118,7 @@
           "battery_ceiling_pct": "Batterie : plafond d'état de charge",
           "clim_power_entity": "Clim : puissance",
           "clim_mode_entity": "Clim : mode de la maison (chauffage / froid / arrêt)",
+          "clim_zone_entities": "Clim : zones (un thermostat par pièce)",
           "battery_ac_input_power_entity": "MultiPlus : puissance AC entrée",
           "battery_ac_output_power_entity": "MultiPlus : puissance AC sortie",
           "battery_cell_entities": "Batterie : tensions des cellules",
@@ -299,6 +300,9 @@
       },
       "clim_nuit": {
         "name": "Clim attendue la nuit"
+      },
+      "clim_pieces": {
+        "name": "Clim : apprentissage des pièces"
       }
     },
     "switch": {

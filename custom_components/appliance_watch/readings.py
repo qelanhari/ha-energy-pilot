@@ -67,6 +67,10 @@ class Readings:
         state = self._state(entity_id)
         return state.state if state is not None else None
 
+    def state_of(self, entity_id: str | None) -> Any:
+        """An entity's whole state (attributes included), or None if unread."""
+        return self._state(entity_id)
+
     def is_on(self, key: str) -> bool | None:
         state = self._state(self.entity(key))
         return None if state is None else state.state == "on"

@@ -10,6 +10,9 @@ apart, night (22:00-06:00) and day apart — setpoints differ.
 
 An hour teaches only if it was watched for most of its length, and a bin is
 trusted only after a few hours: until then the expectation is None, unknown.
+
+Each hour also teaches its *shape* (see :mod:`logic.clim_profile`): what it
+drew over the level it was expected at, for working days and weekends apart.
 """
 
 from __future__ import annotations
@@ -17,6 +20,8 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any
+
+from .clim_profile import DAY_TYPES, ClimProfile, day_type, is_night
 
 HEAT = "heat"
 COOL = "cool"
@@ -28,7 +33,11 @@ MIN_SAMPLES: int = 3
 MIN_OBSERVED_S: float = 2700.0
 # How far an empty bin may borrow from a known one.
 MAX_BORROW_BINS: int = 2
-NIGHT_START_H, NIGHT_END_H = 22, 6
+# An hour's shape is learned only against a level worth dividing by, and a
+# ratio is capped: an hour that starts every zone at once is not a trend.
+SHAPE_MIN_LEVEL_W: float = 50.0
+SHAPE_MAX_RATIO: float = 4.0
+SHAPE_PREFIX = "forme"
 
 
 # The clim's recent draw: smoothed over half an hour, enough to ride its cycling.
@@ -65,12 +74,12 @@ def mode_of(state: str | None) -> str | None:
     return None
 
 
-def is_night(at: datetime) -> bool:
-    return at.hour >= NIGHT_START_H or at.hour < NIGHT_END_H
-
-
 def _key(mode: str, outdoor_c: float, night: bool) -> str:
     return f"{mode}|{int(outdoor_c // BIN_C)}|{'nuit' if night else 'jour'}"
+
+
+def _shape_key(kind: str, hour: int) -> str:
+    return f"{SHAPE_PREFIX}|{kind}|{hour:02d}"
 
 
 @dataclass
@@ -95,6 +104,7 @@ class ClimModel:
     """Learned mean power per (mode, outdoor bin, night). Persisted, but not the hour."""
 
     bins: dict[str, Bin] = field(default_factory=dict)
+    shape: dict[str, Bin] = field(default_factory=dict)
     _hour: _Hour | None = None
 
     def feed(self, at: datetime, outdoor_c: float | None, clim_w: float | None,
@@ -117,13 +127,32 @@ class ClimModel:
             return
         outdoor = hour.outdoor_sum / hour.seconds
         mean_w = hour.wh * 3600 / hour.seconds
-        key = _key(hour.mode, outdoor, is_night(hour.start))
-        known = self.bins.get(key)
-        if known is None:
-            self.bins[key] = Bin(mean_w)
+        night = is_night(hour.start)
+        self._learn_shape(hour.start, mean_w, self.expected_w(outdoor, hour.mode, night))
+        _ema(self.bins, _key(hour.mode, outdoor, night), mean_w)
+
+    def _learn_shape(self, start: datetime, mean_w: float, level_w: float | None) -> None:
+        """The hour over the level it was expected at, before this hour moved it."""
+        if level_w is None or level_w < SHAPE_MIN_LEVEL_W:
             return
-        known.mean_w += ALPHA * (mean_w - known.mean_w)
-        known.samples += 1
+        ratio = min(mean_w / level_w, SHAPE_MAX_RATIO)
+        _ema(self.shape, _shape_key(day_type(start), start.hour), ratio)
+
+    def shape_of(self, kind: str) -> tuple[float, ...]:
+        """The 24 learned ratios of a day type; 1 where not yet trusted."""
+        return tuple(b.mean_w if (b := self.shape.get(_shape_key(kind, h))) is not None
+                     and b.samples >= MIN_SAMPLES else 1.0 for h in range(24))
+
+    def profile(self, outdoor_c: float | None, mode: str | None,
+                recent_w: float | None) -> ClimProfile | None:
+        """Hour by hour, at today's outdoor temperature; None while the day
+        level is unknown. An unknown night borrows the day's level."""
+        day = clim_floor(self.expected_w(outdoor_c, mode, night=False), mode, recent_w)
+        if day is None:
+            return None
+        night = self.expected_w(outdoor_c, mode, night=True)
+        return ClimProfile(day, day if night is None else night,
+                           {kind: self.shape_of(kind) for kind in DAY_TYPES})
 
     def expected_w(self, outdoor_c: float | None, mode: str | None,
                    night: bool) -> float | None:
@@ -146,13 +175,25 @@ class ClimModel:
         return sum(values) / len(values) if values else None
 
 
+def _ema(bins: dict[str, Bin], key: str, value: float) -> None:
+    known = bins.get(key)
+    if known is None:
+        bins[key] = Bin(value)
+        return
+    known.mean_w += ALPHA * (value - known.mean_w)
+    known.samples += 1
+
+
 def model_as_dict(model: ClimModel) -> dict[str, Any]:
-    return {key: [b.mean_w, b.samples] for key, b in model.bins.items()}
+    """Bins and shape in one flat mapping: the shape's keys carry their prefix."""
+    return {key: [b.mean_w, b.samples] for key, b in (model.bins | model.shape).items()}
 
 
 def model_from_dict(data: dict[str, Any] | None) -> ClimModel:
     """A stored model, or an empty one if it cannot be read."""
     try:
-        return ClimModel({key: Bin(float(v[0]), int(v[1])) for key, v in (data or {}).items()})
+        read = {key: Bin(float(v[0]), int(v[1])) for key, v in (data or {}).items()}
     except (TypeError, ValueError, IndexError):
         return ClimModel()
+    shape = {k: b for k, b in read.items() if k.startswith(f"{SHAPE_PREFIX}|")}
+    return ClimModel({k: b for k, b in read.items() if k not in shape}, shape)

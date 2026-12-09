@@ -28,7 +28,9 @@ from .battery_manager import BatteryManager
 from .const import BATTERY
 from .coordinator import ApplianceCoordinator
 from .entity import QUIET_WRITE_S, ApplianceEntity
+from .logic.clim_profile import DAY_TYPES
 from .logic.energy_plan import MODES
+from .logic.zone_thermal import COOL, HEAT
 
 
 class BatteryEntity(ApplianceEntity):
@@ -45,6 +47,8 @@ class BatterySensorDescription(SensorEntityDescription):
     value: Callable[[BatteryManager], object]
     attributes: Callable[[BatteryManager], dict[str, Any]] | None = None
     needs_battery: bool = True
+    # Shown only once rooms are given (clim zones in the Options).
+    needs_zones: bool = False
 
 
 def _round(value: float | None, digits: int = 2) -> float | None:
@@ -105,8 +109,33 @@ def _efficiency_attributes(b: BatteryManager) -> dict[str, Any]:
 
 
 def _clim_attributes(b: BatteryManager) -> dict[str, Any]:
-    return {key: f"{round(bin_.mean_w)} W × {bin_.samples} h"
-            for key, bin_ in sorted(b.clim.bins.items())}
+    bins: dict[str, Any] = {key: f"{round(bin_.mean_w)} W × {bin_.samples} h"
+                            for key, bin_ in sorted(b.clim.bins.items())}
+    profile = b.clim_profile
+    if profile is not None:
+        for kind in DAY_TYPES:
+            bins[f"profil_{kind}_w"] = [round(w) for w in profile.hours(kind)]
+    return bins
+
+
+def _zone_attributes(b: BatteryManager) -> dict[str, Any]:
+    """Per room: heating speed, losses, sun, and how much it rests on."""
+    rooms: dict[str, Any] = {}
+    for entity_id, zone in sorted(b.zones.items()):
+        drift = zone.drift()
+        rooms[entity_id.removeprefix("climate.")] = {
+            "chauffe_c_h": _round(zone.rate_c_h(HEAT), 2),
+            "froid_c_h": _round(zone.rate_c_h(COOL), 2),
+            "pertes_par_h": _round(drift[0], 3) if drift else None,
+            "soleil_c_h_par_kw": _round(drift[1], 2) if drift else None,
+            "heures_a_l_arret": zone.free_samples,
+        }
+    return rooms
+
+
+def _zones_learned(b: BatteryManager) -> int:
+    return sum(1 for zone in b.zones.values()
+               if zone.drift() is not None and zone.rate_c_h(HEAT) is not None)
 
 
 def _energy(key: str, value: Callable[[BatteryManager], object], **kw: Any
@@ -136,6 +165,10 @@ BATTERY_SENSORS: tuple[BatterySensorDescription, ...] = (
         device_class=SensorDeviceClass.POWER, native_unit_of_measurement=UnitOfPower.WATT,
         value=lambda b: _round(b.clim_night_w, 0), attributes=_clim_attributes,
         needs_battery=False),
+    BatterySensorDescription(
+        key="clim_pieces", entity_category=EntityCategory.DIAGNOSTIC,
+        value=_zones_learned, attributes=_zone_attributes, needs_battery=False,
+        needs_zones=True),
 )
 
 
@@ -207,7 +240,8 @@ def battery_switches(coordinator: ApplianceCoordinator) -> list[SwitchEntity]:
 def battery_sensors(coordinator: ApplianceCoordinator) -> list[SensorEntity]:
     battery = coordinator.battery
     return [BatterySensor(coordinator, description) for description in BATTERY_SENSORS
-            if battery.has_battery or (battery.has_clim and not description.needs_battery)]
+            if (battery.has_battery or (battery.has_clim and not description.needs_battery))
+            and (battery.zone_ids or not description.needs_zones)]
 
 
 def battery_binary_sensors(coordinator: ApplianceCoordinator) -> list[BinarySensorEntity]:

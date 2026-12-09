@@ -30,6 +30,7 @@ from dataclasses import dataclass
 from datetime import date, datetime, time, timedelta, tzinfo
 
 from .battery import FULL_PCT, FULL_SEEN_PCT, BatterySpec, Efficiency, effective_spec
+from .clim_profile import ClimDraw, draw_w
 from .cost import TEMPO_PRICE
 from .solar_curve import Sky
 from .tempo import is_rouge, normalise
@@ -57,7 +58,7 @@ class PlanInputs:
     healthy: bool
     today: str | None                 # Tempo colour of the day under way
     tomorrow: str | None
-    clim_day_w: float | None          # the clim's expected mean draw tomorrow
+    clim_day_w: ClimDraw | None       # the clim's expected draw, hour by hour
     sky: Sky | None                  # None: no forecast, the ceiling is aimed at
     balance_due: bool = False         # no full charge for too long
 
@@ -95,24 +96,24 @@ def keep_gain_per_kwh(today: str | None, tomorrow: str | None) -> float | None:
     return TEMPO_PRICE[(peak, "HP")] - TEMPO_PRICE[(tonight, "HC")]
 
 
-def peak_need_kwh(sky: Sky, day: date, clim_w: float) -> float:
+def peak_need_kwh(sky: Sky, day: date, clim: ClimDraw) -> float:
     """AC energy the peak hours of ``day`` ask for beyond the sun."""
     start = datetime.combine(day, PEAK_START, tzinfo=_tz(sky))
     total, hour = 0.0, start
     while hour.time() < PEAK_END and hour.date() == day:
-        total += max(0.0, sky.house_w[hour.hour] + clim_w - sky.pv_w(hour))
+        total += max(0.0, sky.house_w[hour.hour] + draw_w(clim, hour) - sky.pv_w(hour))
         hour += timedelta(hours=1)
     return total / 1000
 
 
-def hold_need_kwh(sky: Sky, day: date, clim_w: float, cap_kwh: float,
+def hold_need_kwh(sky: Sky, day: date, clim: ClimDraw, cap_kwh: float,
                   round_trip: float) -> float:
     """The deepest shortfall of ``day``'s peak hours for a battery starting
     at its floor, the sun's surplus stored as it comes (up to ``cap_kwh``)."""
     level = lowest = 0.0
     hour = datetime.combine(day, PEAK_START, tzinfo=_tz(sky))
     while hour.time() < PEAK_END and hour.date() == day:
-        net = (sky.pv_w(hour) - sky.house_w[hour.hour] - clim_w) / 1000
+        net = (sky.pv_w(hour) - sky.house_w[hour.hour] - draw_w(clim, hour)) / 1000
         level = min(level + net * round_trip, cap_kwh) if net > 0 else level + net
         lowest = min(lowest, level)
         hour += timedelta(hours=1)

@@ -394,7 +394,8 @@ default; the switch exists once an ESS lever is set).
 | `sensor.batterie_besoin_nuit` | kWh the house will ask for, from when the forecast stops covering it until it covers it again: learned house profile + clim |
 | `sensor.batterie_plan_batterie` | `auto`, `grid_charge` or `balance_charge`, with `raison`, `soc_cible_pct`, `gain_estime_eur`, `debut_charge`, `pilotage`, `consigne_reseau_w`, `raison_consigne`, `priorite` |
 | `sensor.batterie_rendement_batterie` | round trip, learned from the GX's DC counters against the MultiPlus's AC ones (94 % × 92 % until then) |
-| `sensor.batterie_clim_nuit` | the clim's expected mean draw tonight; attributes list every learned bin |
+| `sensor.batterie_clim_nuit` | the clim's expected mean draw tonight; attributes list every learned bin, and `profil_semaine_w` / `profil_weekend_w`, the 24 hours expected today |
+| `sensor.batterie_clim_pieces` | rooms whose heating speed and drift are learned (clim zones given in Options); per room: `chauffe_c_h`, `froid_c_h`, `pertes_par_h`, `soleil_c_h_par_kw`, `heures_a_l_arret` |
 | `binary_sensor.batterie_batterie_saine` | connected, and every alarm read as `no_alarm` |
 | `switch.batterie_pilotage_batterie` | lets the pilot write the grid setpoint and the charge slot, and the heater count on the battery |
 
@@ -553,6 +554,22 @@ setpoint and no battery-assisted heat.
 heating and cooling apart, night and day apart: in winter the night belongs to
 heating (966 W of a 1.1 kW house on 2 Dec 2026), and a plan that ignores it
 promises energy the bedrooms will need.
+
+**Hour by hour, not one figure.** The house does not draw its clim evenly: the
+salon starts at 07:00, the bedrooms at 17:00, the office on working days only.
+On top of each bin's level, every watched hour teaches its *shape* — what it
+drew over the level it was expected at — for working days and weekends apart
+(trusted after three, capped at ×4). The night need, tomorrow's peak need, the
+battery's hold and the « soirée couverte » check of a Rouge day all integrate
+that profile; an hour not yet learned reads the level alone. A clim whose day
+level is unknown is unknown everywhere: a Rouge day heat is not started on it.
+
+**Each room is learned on its own thermostat** (clim zones, Options), and only
+on it. Switched off, an hour teaches how it drifts: `dT/dt = a·(T_out − T_in)
++ b·PV`, its losses and what the sun gives it (the salon faces south; the
+panels' output stands for the sunshine). Heating below its setpoint, half an
+hour teaches how fast it gets there. Nothing is driven yet: this is what a
+planner needs to have a room warm *at* the hour it is wanted.
 
 Each change of plan, and each command sent, fires `appliance_watch_batterie`
 (`type`, `raison`, …).

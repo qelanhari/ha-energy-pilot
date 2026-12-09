@@ -41,6 +41,7 @@ from custom_components.appliance_watch.const import (
     CONF_SOLAR,
     CONF_CLIM_MODE,
     CONF_CLIM_POWER,
+    CONF_CLIM_ZONES,
     CONF_OUTDOOR_TEMP,
     CONF_TEMPO_NEXT,
     DOMAIN,
@@ -164,6 +165,30 @@ async def test_the_clim_is_learned_and_kept(hass, eve):
 
     battery = hass.data[DOMAIN][entry.entry_id].battery
     assert battery.clim_night_w == pytest.approx(1000.0)
+
+
+SALON = "climate.zone_control_salon"
+
+
+async def test_a_room_s_heating_speed_is_learned_on_its_thermostat(hass, eve):
+    await hass.config.async_set_time_zone("Europe/Paris")
+    power(hass, CLIM, 1000)
+    hass.states.async_set(CLIM_MODE, "heat")
+    hass.states.async_set(OUTDOOR, "4")
+    entry = await setup_entry(hass, DATA | CLIMATE | {CONF_CLIM_ZONES: [SALON]})
+    for step in range(10):
+        hass.states.async_set(SALON, "auto", {"temperature": 22.0,
+                                              "current_temperature": 16.0 + step * 0.5})
+        await run(hass, eve, minutes=15)
+
+    assert hass.states.get(entity_id(hass, entry, "batterie_clim_pieces")).attributes[
+        "zone_control_salon"]["chauffe_c_h"] == pytest.approx(2.0, abs=0.3)
+
+
+async def test_no_room_no_room_sensor(hass, eve):
+    power(hass, CLIM, 1000)
+    entry = await setup_entry(hass, DATA | CLIMATE)
+    assert entity_id(hass, entry, "batterie_clim_pieces") is None
 
 
 # ------------------------------------------------------- driving the ESS

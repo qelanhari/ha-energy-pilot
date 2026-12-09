@@ -64,6 +64,7 @@ from dataclasses import dataclass, field
 from datetime import datetime, time, timedelta
 
 from .battery import DEFAULT_CHARGE_EFF, DEFAULT_DISCHARGE_EFF
+from .clim_profile import ClimDraw, draw_w
 from .energy_plan import PEAK_END
 from .loads import water_heater as water_load
 from .solar_curve import POOL_BASELINE_W, Sky
@@ -160,11 +161,12 @@ class DayHeat:
     deadline: time = DEADLINE
     # For a Rouge day: what the battery takes now (AC, ≥ 0, hidden from the
     # router's grid there), what it can hold above the floor, what a stored
-    # kWh gives back, and the clim's expected draw.
+    # kWh gives back, and the clim's expected draw, hour by hour; None while
+    # it is unknown — never read as a clim that draws nothing.
     charging_w: float = 0.0
     capacity_kwh: float | None = None
     round_trip: float = DEFAULT_CHARGE_EFF * DEFAULT_DISCHARGE_EFF
-    clim_w: float = 0.0
+    clim_w: ClimDraw | None = 0.0
     # The Atlantic's boost can be driven: short cycles are possible.
     boost: bool = False
 
@@ -424,7 +426,7 @@ def lasts_the_peak(sky: Sky, now: datetime, run: timedelta, ctx: DayHeat,
     hold; a draw is taken with the safety margin. Below the floor at any
     hour is a peak hour bought: no.
     """
-    if ctx.usable_kwh is None:
+    if ctx.usable_kwh is None or ctx.clim_w is None:
         return False
     level, scale, at = ctx.usable_kwh - held_kwh * SAFETY, _scale(ctx), now
     if level < 0:
@@ -434,7 +436,7 @@ def lasts_the_peak(sky: Sky, now: datetime, run: timedelta, ctx: DayHeat,
         stop = min(at.replace(minute=0, second=0, microsecond=0) + timedelta(hours=1), end)
         if at < now + run:
             stop = min(stop, now + run)
-        watts = _net_w(sky, at, scale) - ctx.clim_w
+        watts = _net_w(sky, at, scale) - draw_w(ctx.clim_w, at)
         if at < now + run:
             watts -= load_w
         kwh = watts * (stop - at).total_seconds() / 3600 / 1000

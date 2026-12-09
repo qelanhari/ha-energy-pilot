@@ -118,6 +118,7 @@
           "battery_ceiling_pct": "Battery: state of charge ceiling",
           "clim_power_entity": "Clim: power",
           "clim_mode_entity": "Clim: house mode (heat / cool / off)",
+          "clim_zone_entities": "Clim: zones (one thermostat per room)",
           "battery_ac_input_power_entity": "MultiPlus: AC input power",
           "battery_ac_output_power_entity": "MultiPlus: AC output power",
           "battery_cell_entities": "Battery: cell voltages",
@@ -299,6 +300,9 @@
       },
       "clim_nuit": {
         "name": "Expected clim at night"
+      },
+      "clim_pieces": {
+        "name": "Clim: rooms learned"
       }
     },
     "switch": {

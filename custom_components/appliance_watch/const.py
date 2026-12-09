@@ -130,6 +130,8 @@ CONF_ESS_SLOT_DURATION: Final = "ess_slot_duration_entity"
 CONF_CLIM_POWER: Final = "clim_power_entity"
 # The climate entity whose state says heat / cool / off for the whole house.
 CONF_CLIM_MODE: Final = "clim_mode_entity"
+# The zones (one thermostat per room): learned, each on its own thermostat.
+CONF_CLIM_ZONES: Final = "clim_zone_entities"
 
 # Detection knobs surfaced in the Options flow. Their defaults live in the
 # logic dataclasses; see README.md for the traces they were measured from.

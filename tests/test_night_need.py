@@ -47,9 +47,9 @@ def test_partial_hours_count_their_share():
 
 
 def test_the_clim_is_added_over_the_night():
-    need = night_need(_day(2, 21), _sky(), clim_w=1000.0, planned_kwh=1.5)
+    need = night_need(_day(2, 21), _sky(), clim=1000.0, planned_kwh=1.5)
     assert need.total_kwh == pytest.approx(13 * 0.2 + 13 * 1.0 + 1.5)
 
 
 def test_an_unknown_clim_is_an_unknown_need():
-    assert night_need(_day(2, 21), _sky(), clim_w=None) is None
+    assert night_need(_day(2, 21), _sky(), clim=None) is None

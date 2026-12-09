@@ -54,6 +54,7 @@ from .const import (
     CONF_BATT_SOC,
     CONF_CLIM_MODE,
     CONF_CLIM_POWER,
+    CONF_CLIM_ZONES,
     CONF_CONTACTOR,
     CONF_ESS_CHARGE_W,
     CONF_ESS_RELAXED_W,
@@ -106,10 +107,10 @@ from .logic.battery_control import (
     slot_wanted,
     wanted_setpoint,
 )
+from .logic.clim_profile import ClimDraw, ClimProfile
 from .logic.climate_model import (
     RECENT_TAU_S,
     ClimModel,
-    clim_floor,
     mode_of,
     model_as_dict,
     model_from_dict,
@@ -119,6 +120,7 @@ from .logic.day_heat import DayHeat, SunSteadiness
 from .logic.energy_plan import CHARGE_MODES, HOLD, SLOT_MODES, BatteryOrder, PlanInputs, plan
 from .logic.night_need import NightNeed, night_need
 from .logic.tempo import is_rouge
+from .logic.zone_thermal import ZoneReading, ZoneThermal, thermal_as_dict, thermal_from_dict
 from .readings import Reader, Readings
 from .solar_router import SolarRouter
 
@@ -146,6 +148,8 @@ class BatteryManager:
         self.healthy = False
         self.clim_night_w: float | None = None
         self.clim_recent_w: float | None = None  # the clim's draw, smoothed
+        self.clim_profile: ClimProfile | None = None
+        self.zones: dict[str, ZoneThermal] = {}
         self.need: NightNeed | None = None
         self.order: BatteryOrder | None = None
         self.setpoint: Setpoint | None = None
@@ -164,6 +168,10 @@ class BatteryManager:
     @property
     def has_clim(self) -> bool:
         return self._read.entity(CONF_CLIM_POWER) is not None
+
+    @property
+    def zone_ids(self) -> list[str]:
+        return list(entry_value(self.entry, CONF_CLIM_ZONES, []) or [])
 
     @property
     def configured(self) -> bool:
@@ -230,11 +238,15 @@ class BatteryManager:
         data = await self._store.async_load() or {}
         self.memory = memory_from_dict(data.get("batterie"))
         self.clim = model_from_dict(data.get("clim"))
+        self.zones = {entity_id: thermal_from_dict(zone)
+                      for entity_id, zone in (data.get("zones") or {}).items()}
         self.driving = bool(data.get("pilotage", False))
         self._budget = WriteBudget.from_dict(data.get("ecritures_gx"))
 
     def _as_dict(self) -> dict[str, Any]:
         return {"batterie": memory_as_dict(self.memory), "clim": model_as_dict(self.clim),
+                "zones": {entity_id: thermal_as_dict(zone)
+                          for entity_id, zone in self.zones.items()},
                 "pilotage": self.driving, "ecritures_gx": self._budget.as_dict()}
 
     def _save(self) -> None:
@@ -286,14 +298,15 @@ class BatteryManager:
             return None if ac_in is None or ac_out is None else ac_in - ac_out
         return ac_power_w(self._read.watts(CONF_BATT_POWER), self.memory.eff)
 
-    def _clim_day_w(self) -> float | None:
-        """The model's day draw, never below what the clim draws lately;
-        nothing without a clim."""
+    def _clim_draw(self) -> ClimDraw | None:
+        """The clim hour by hour: the model's levels, the day's never below
+        what the clim draws lately, shaped by the learned hours. 0 without a
+        clim; None while unknown."""
         if not self.has_clim:
             return 0.0
         mode = mode_of(self._read.text(CONF_CLIM_MODE))
-        model = self.clim.expected_w(self._read.number(CONF_OUTDOOR_TEMP), mode, night=False)
-        return clim_floor(model, mode, self.clim_recent_w)
+        return self.clim.profile(self._read.number(CONF_OUTDOOR_TEMP), mode,
+                                 self.clim_recent_w)
 
     def _pv_w(self) -> float | None:
         smooth = self.router.memory.pv_smooth_w
@@ -322,7 +335,7 @@ class BatteryManager:
                        capacity_kwh=usable_kwh(100.0, replace(self.base_spec(), ceiling_pct=100.0),
                                                self.memory.eff),
                        round_trip=self.memory.eff.round_trip,
-                       clim_w=self._clim_day_w() or 0.0,
+                       clim_w=self._clim_draw(),
                        boost=bool(entry_value(self.entry, CONF_BOOST)))
         self.view = BatteryView(
             ac_w=self.power_w if self.measures_power else None,
@@ -355,6 +368,20 @@ class BatteryManager:
         self.clim.feed(local, outdoor, watts, mode, elapsed)
         self.clim_recent_w = smooth(self.clim_recent_w, watts, elapsed, RECENT_TAU_S)
         self.clim_night_w = self.clim.expected_w(outdoor, mode, night=True)
+        pv = self._pv_w()
+        for entity_id in self.zone_ids:
+            self.zones.setdefault(entity_id, ZoneThermal()).feed(
+                local, self._zone_reading(entity_id), outdoor, pv, mode, elapsed)
+
+    def _zone_reading(self, entity_id: str) -> ZoneReading:
+        """A zone through its own thermostat: on (auto, heat, cool) or off."""
+        state = self._read.state_of(entity_id)
+        if state is None:
+            return ZoneReading(None, None, None)
+        on = {"off": False, "auto": True, "heat": True, "cool": True,
+              "heat_cool": True}.get(state.state)
+        return ZoneReading(on, _float(state.attributes.get("temperature")),
+                           _float(state.attributes.get("current_temperature")))
 
     def _read_battery(self, local: datetime) -> None:
         self.soc_pct = self._read.number(CONF_BATT_SOC)
@@ -368,13 +395,16 @@ class BatteryManager:
 
     def _plan(self, local: datetime) -> None:
         sky = self.router.sky
-        self.need = night_need(local, sky, self.clim_night_w) if sky else None
+        draw = self._clim_draw()
+        self.clim_profile = draw if isinstance(draw, ClimProfile) else None
+        night = draw if self.clim_night_w is not None else None
+        self.need = night_need(local, sky, night) if sky else None
         if not self.has_battery:
             return
         order = plan(PlanInputs(
             now=local, soc_pct=self.soc_pct, healthy=self.healthy,
             today=self.router.tempo_today(), tomorrow=self.router.tempo_tomorrow(),
-            clim_day_w=self._clim_day_w(), sky=sky,
+            clim_day_w=draw, sky=sky,
             balance_due=self.balance_due,
         ), self.base_spec(), self.memory.eff)
         self._publish(order)
@@ -522,3 +552,10 @@ class BatteryManager:
         self.hass.bus.async_fire(EVENT_BATTERY, {
             "type": "commande", "service": f"{domain}.{service}", **data, "raison": reason})
         return True
+
+
+def _float(value: Any) -> float | None:
+    try:
+        return float(value) if value is not None else None
+    except (TypeError, ValueError):
+        return None

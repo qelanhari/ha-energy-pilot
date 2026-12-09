@@ -38,6 +38,7 @@ from .const import (
     CONF_BATT_POWER,
     CONF_BATT_SOC,
     CONF_CLIM_MODE,
+    CONF_CLIM_ZONES,
     CONF_CLIM_POWER,
     CONF_BOOST,
     CONF_CONTACTOR,
@@ -117,6 +118,8 @@ SWITCH = selector.EntitySelector(selector.EntitySelectorConfig(domain="switch"))
 NUMBER = selector.EntitySelector(selector.EntitySelectorConfig(domain="number"))
 BINARY = selector.EntitySelector(selector.EntitySelectorConfig(domain="binary_sensor"))
 LIGHT = selector.EntitySelector(selector.EntitySelectorConfig(domain="light"))
+CLIMATES = selector.EntitySelector(selector.EntitySelectorConfig(
+    domain="climate", multiple=True))
 LIGHTS = selector.EntitySelector(selector.EntitySelectorConfig(domain="light", multiple=True))
 TEMPERATURE = selector.EntitySelector(selector.EntitySelectorConfig(
     domain="sensor", device_class="temperature"))
@@ -305,6 +308,8 @@ class ApplianceWatchOptionsFlow(OptionsFlow):
             schema.update(_optional_entity(entry, key, chooser))
         schema[vol.Optional(CONF_BATT_ALARMS, default=entry_value(
             entry, CONF_BATT_ALARMS, []))] = OPTIONAL
+        schema[vol.Optional(CONF_CLIM_ZONES, default=entry_value(
+            entry, CONF_CLIM_ZONES, []))] = CLIMATES
         schema[vol.Required(CONF_BATT_CAPACITY, default=entry_value(
             entry, CONF_BATT_CAPACITY, spec.capacity_kwh))] = _number(1, 100, 0.01, "kWh")
         schema[vol.Required(CONF_BATT_FLOOR, default=entry_value(
