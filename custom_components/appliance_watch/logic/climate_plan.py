@@ -1,0 +1,272 @@
+"""What each room should be set to, from now until this time tomorrow.
+
+Pure — no `homeassistant` import.
+
+Built in quarter-hours from :mod:`logic.occupancy`, then two passes:
+
+* **preheat** — a rise is moved earlier by the time the room needs to get
+  there (its learned heating speed, from the temperature it will have
+  drifted to by then), plus a quarter-hour: warm *at* 17:00, not after.
+  The bureau never anticipates: it starts when I am back.
+* **Rouge** — on a Rouge day's peak hours (06:00–22:00) the salon and the
+  bureau give up 1 °C, 2 °C while the battery runs below its trajectory
+  (51 % at 18:00, +3 %/h before, −7 %/h after). Bedrooms never.
+
+A floor is a setpoint (the zone stays on, set low); ``None`` is off.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Mapping
+from dataclasses import dataclass, replace
+from datetime import date, datetime, timedelta
+
+from .occupancy import HouseSettings, Occupancy
+
+STEP = timedelta(minutes=15)
+HORIZON = timedelta(hours=24)
+PREHEAT_MARGIN = timedelta(minutes=15)
+# The slowest room learned (Malo, 0.7 °C/h): a zone not yet learned is
+# assumed no faster, so its preheat starts early rather than late.
+FALLBACK_RATE_C_H = 0.7
+FALLBACK_LOSS_PER_H = 0.02
+RED_PEAK = (6, 22)
+
+SALON = "salon"
+BUREAU = "bureau"
+PARENTS = "parents"
+KIDS = "enfants"
+ROLES = (SALON, BUREAU, PARENTS, KIDS)
+
+
+@dataclass(frozen=True)
+class Want:
+    target_c: float | None
+    reason: str
+    # Only if I am there (the bureau, projected).
+    conditional: bool = False
+
+
+@dataclass(frozen=True)
+class Step:
+    start: datetime
+    want: Want
+
+
+@dataclass(frozen=True)
+class Room:
+    """What the planner knows of one zone: learned, and read now."""
+
+    role: str
+    temp_c: float | None = None
+    rate_c_h: float | None = None  # heating speed, learned
+    loss_per_h: float | None = None  # drift towards outdoors, learned
+
+
+@dataclass(frozen=True)
+class Energy:
+    rouge_today: bool = False
+    rouge_tomorrow: bool = False
+    soc_pct: float | None = None
+    outdoor_c: float | None = None
+
+
+@dataclass(frozen=True)
+class ZonePlan:
+    steps: tuple[Step, ...]
+
+    @property
+    def now(self) -> Want:
+        return self.steps[0].want
+
+    @property
+    def next(self) -> Step | None:
+        return self.steps[1] if len(self.steps) > 1 else None
+
+
+def trajectory_pct(at: datetime) -> float:
+    """The SoC a Rouge evening needs at ``at`` (the old automation's line)."""
+    hour = at.hour + at.minute / 60
+    return 23 + 7 * (22 - hour) if hour >= 18 else 51 + 3 * (18 - hour)
+
+
+def rouge_on(day: date, energy: Energy, now: datetime) -> bool:
+    """Whether the Tempo day starting at 06:00 on ``day`` is Rouge."""
+    today = (now - timedelta(hours=6)).date()
+    if day == today:
+        return energy.rouge_today
+    return day == today + timedelta(days=1) and energy.rouge_tomorrow
+
+
+def rouge_cut(at: datetime, energy: Energy, settings: HouseSettings, now: datetime) -> float:
+    """°C the salon and bureau give up at ``at``; 0 off a Rouge peak."""
+    if (not RED_PEAK[0] <= at.hour < RED_PEAK[1]
+            or not rouge_on(at.date(), energy, now)):
+        return 0.0
+    low = energy.soc_pct is not None and energy.soc_pct < trajectory_pct(now)
+    return min(2.0 if low else 1.0, settings.rouge_max_cut_c)
+
+
+# ------------------------------------------------------------------ wants
+
+
+def salon_want(at: datetime, occ: Occupancy, energy: Energy) -> Want:
+    settings = occ.settings
+    absent = occ.absence(at, STEP)
+    if absent >= timedelta(hours=settings.long_absence_h):
+        return Want(settings.salon_floor_c, "absence longue")
+    if absent >= timedelta(hours=settings.short_absence_h):
+        return Want(settings.absence_c, "absence")
+    day, clock = at.date(), at.time()
+    wake = occ.wake(day)
+    if 4 <= at.hour < 6 and rouge_on(day, energy, occ.now):
+        return Want(settings.salon_c, "préchauffe en HC (jour rouge)")
+    if clock < wake:
+        return Want(settings.salon_floor_c, "nuit")
+    if at >= occ.salon_bedtime(day):
+        return Want(settings.salon_floor_c, "coucher")
+    if clock >= settings.salon_evening:
+        return Want(settings.salon_evening_c, "soirée")
+    if not occ.chloe_home(at) and not occ.kids_home(at):
+        return Want(settings.salon_alone_c, "Chloé et les enfants dehors")
+    return Want(settings.salon_c, "confort")
+
+
+def bureau_want(at: datetime, occ: Occupancy) -> Want:
+    settings = occ.settings
+    day, clock = at.date(), at.time()
+    if not occ.workday(day) or not settings.work_start <= clock < settings.work_end:
+        return Want(None, "hors travail")
+    me = occ.me_home(at)
+    if me is False:
+        return Want(None, "cowork" if any(s.covers(at) for s in occ.inputs.cowork)
+                    else "pas à la maison")
+    projected = at > occ.now + STEP
+    return Want(settings.bureau_c, "travail" + (" (si tu es là)" if projected else ""),
+                conditional=projected)
+
+
+def bedroom_want(at: datetime, occ: Occupancy, kids: bool) -> Want:
+    settings = occ.settings
+    if occ.absence(at, STEP) >= timedelta(hours=settings.long_absence_h):
+        return Want(settings.bedroom_floor_c, "absence longue")
+    day, clock = at.date(), at.time()
+    if kids:
+        return _kids_room(at, occ)
+    if clock >= settings.bedrooms_evening or clock < settings.bedrooms_morning:
+        return Want(settings.bedroom_c, "nuit")
+    if occ.workday(day):
+        return Want(settings.bedroom_floor_c, "journée")
+    return Want(settings.bedroom_c, "week-end")
+
+
+def _kids_room(at: datetime, occ: Occupancy) -> Want:
+    """Off from the morning on a school day until they are back (old 06:00
+    automation), and while their calendar has them out; 19 °C otherwise."""
+    settings, day = occ.settings, at.date()
+    if any(span.covers(at) for span in occ.inputs.kids_away):
+        return Want(settings.bedroom_floor_c, "enfants dehors")
+    morning = datetime.combine(day, settings.bedrooms_morning, tzinfo=at.tzinfo)
+    if occ.school_day(day) and morning <= at < occ.kids_back(day):
+        return Want(settings.bedroom_floor_c, "école")
+    night = at.time() >= settings.bedrooms_evening or at.time() < settings.bedrooms_morning
+    return Want(settings.bedroom_c, "nuit" if night else "enfants à la maison")
+
+
+def want(role: str, at: datetime, occ: Occupancy, energy: Energy) -> Want:
+    if role == SALON:
+        return salon_want(at, occ, energy)
+    if role == BUREAU:
+        return bureau_want(at, occ)
+    return bedroom_want(at, occ, kids=role == KIDS)
+
+
+# ---------------------------------------------------------------- planning
+
+
+def _slots(now: datetime) -> list[datetime]:
+    start = now.replace(minute=now.minute - now.minute % 15, second=0, microsecond=0)
+    return [start + STEP * i for i in range(int(HORIZON / STEP) + 1)]
+
+
+def _simulate(temp_c: float, wants: list[Want], room: Room, outdoor_c: float,
+              until: int) -> float:
+    """The room's temperature at slot ``until``, following ``wants``."""
+    rate = room.rate_c_h or FALLBACK_RATE_C_H
+    loss = room.loss_per_h if room.loss_per_h and room.loss_per_h > 0 else FALLBACK_LOSS_PER_H
+    hours = STEP.total_seconds() / 3600
+    for wanted in wants[:until]:
+        target = wanted.target_c
+        if target is not None and temp_c < target:
+            temp_c = min(target, temp_c + rate * hours)
+        else:
+            drifted = temp_c + loss * (outdoor_c - temp_c) * hours
+            temp_c = max(drifted, target) if target is not None and drifted < target else drifted
+    return temp_c
+
+
+def _preheat(slots: list[datetime], wants: list[Want], room: Room,
+             outdoor_c: float | None) -> list[Want]:
+    if room.role == BUREAU or room.temp_c is None or outdoor_c is None:
+        return wants
+    rate = room.rate_c_h or FALLBACK_RATE_C_H
+    out = list(wants)
+    for i in range(1, len(slots)):
+        rise = out[i].target_c
+        before = out[i - 1].target_c
+        if rise is None or (before is not None and before >= rise):
+            continue
+        reached = _simulate(room.temp_c, out, room, outdoor_c, i)
+        start = i
+        for _ in range(2):  # the temperature where the preheat starts, then again
+            lead = (max(rise - reached, 0) / rate) * 3600 + PREHEAT_MARGIN.total_seconds()
+            start = max(1, i - int(lead // STEP.total_seconds()))
+            reached = _simulate(room.temp_c, out, room, outdoor_c, start)
+        if rise - reached <= 0.2:
+            continue
+        reason = f"préchauffe pour {slots[i]:%H:%M} ({out[i].reason})"
+        for j in range(start, i):
+            current = out[j].target_c
+            if current is None or current < rise:
+                out[j] = Want(rise, reason)
+        if start <= 1 and (out[0].target_c is None or out[0].target_c < rise):
+            out[0] = Want(rise, reason)
+    return out
+
+
+def _cut(slots: list[datetime], wants: list[Want], role: str, energy: Energy,
+         settings: HouseSettings, now: datetime) -> list[Want]:
+    if role not in (SALON, BUREAU):
+        return wants
+    out = []
+    for at, wanted in zip(slots, wants):
+        cut = rouge_cut(at, energy, settings, now)
+        if cut and wanted.target_c is not None and wanted.target_c > settings.absence_c:
+            target = max(wanted.target_c - cut, settings.absence_c)
+            wanted = replace(wanted, target_c=target,
+                             reason=f"{wanted.reason}, rouge −{wanted.target_c - target:g} °C")
+        out.append(wanted)
+    return out
+
+
+def _compress(slots: list[datetime], wants: list[Want], now: datetime) -> ZonePlan:
+    steps: list[Step] = []
+    for at, wanted in zip(slots, wants):
+        if not steps or steps[-1].want != wanted:
+            steps.append(Step(max(at, now) if not steps else at, wanted))
+    return ZonePlan(tuple(steps))
+
+
+def plan_house(now: datetime, occ: Occupancy, rooms: Mapping[str, Room],
+               energy: Energy) -> dict[str, ZonePlan]:
+    """Each zone's steps from ``now`` (the first one in force now)."""
+    slots = _slots(now)
+    plans: dict[str, ZonePlan] = {}
+    for zone, room in rooms.items():
+        wants = [want(room.role, at, occ, energy) for at in slots]
+        wants = _cut(slots, wants, room.role, energy, occ.settings, now)
+        wants = _preheat(slots, wants, room, energy.outdoor_c)
+        plans[zone] = _compress(slots, wants, now)
+    return plans
+
+

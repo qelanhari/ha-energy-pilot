@@ -1,0 +1,88 @@
+"""Wiring of the clim planner: it reads, plans and shows — and writes nothing."""
+
+from datetime import time
+
+import pytest
+
+pytest.importorskip("pytest_homeassistant")
+
+from homeassistant.core import ServiceCall, ServiceResponse, SupportsResponse
+from test_router_setup import run
+from test_setup import DATA, entity_id, setup_entry
+
+from custom_components.appliance_watch.const import (
+    CONF_CHLOE_WORK,
+    CONF_PRESENCE,
+    CONF_ZONE_KIDS,
+    CONF_ZONE_SALON,
+    DOMAIN,
+)
+
+SALON = "climate.zone_control_salon"
+MALO = "climate.zone_control_chambre_malo"
+PRESENCE = "input_boolean.presence"
+WORK = "calendar.travail_chloe"
+PLANNED = {**DATA, CONF_ZONE_SALON: SALON, CONF_ZONE_KIDS: [MALO],
+           CONF_PRESENCE: PRESENCE, CONF_CHLOE_WORK: WORK}
+
+
+def house(hass) -> None:
+    for zone in (SALON, MALO):
+        hass.states.async_set(zone, "auto", {"temperature": 19, "current_temperature": 18.5,
+                                             "hvac_action": "idle"})
+    hass.states.async_set(PRESENCE, "on")
+
+
+def calendar(hass, calls: list[ServiceCall]) -> None:
+    async def get_events(call: ServiceCall) -> ServiceResponse:
+        calls.append(call)
+        return {WORK: {"events": [{"start": "2026-12-08T10:30:00+01:00",
+                                   "end": "2026-12-08T18:00:00+01:00",
+                                   "summary": "Travail"}]}}
+    hass.services.async_register("calendar", "get_events", get_events,
+                                 supports_response=SupportsResponse.ONLY)
+
+
+@pytest.fixture
+def tuesday_noon(freezer):
+    freezer.move_to("2026-12-08 11:00:00+00:00")
+    return freezer
+
+
+async def test_unconfigured_nothing_appears(hass):
+    entry = await setup_entry(hass, DATA)
+    assert entity_id(hass, entry, "climat_plan_clim") is None
+
+
+async def test_plan_reads_the_calendar_and_shows_the_kids_return(hass, tuesday_noon):
+    """Chloé until 18:00 in Paris: the children are back at the late bound."""
+    await hass.config.async_set_time_zone("Europe/Paris")
+    calls: list[ServiceCall] = []
+    house(hass)
+    calendar(hass, calls)
+    entry = await setup_entry(hass, PLANNED)
+    await run(hass, tuesday_noon, 1)
+    state = hass.states.get(entity_id(hass, entry, "climat_plan_clim"))
+    assert (calls, state.attributes["retour_enfants"]) != ([], None)
+    assert state.attributes["retour_enfants"] == "18:30"
+
+
+async def test_nothing_is_written_to_the_clim(hass, tuesday_noon):
+    house(hass)
+    calendar(hass, [])
+    written: list[ServiceCall] = []
+    for service in ("set_temperature", "set_hvac_mode", "turn_on", "turn_off"):
+        hass.services.async_register("climate", service, written.append)
+    await setup_entry(hass, PLANNED)
+    await run(hass, tuesday_noon, 5)
+    assert written == []
+
+
+async def test_a_setting_survives_a_reload(hass, tuesday_noon):
+    house(hass)
+    calendar(hass, [])
+    entry = await setup_entry(hass, PLANNED)
+    await hass.data[DOMAIN][entry.entry_id].planner.async_set("kids_back_early", time(16, 30))
+    assert await hass.config_entries.async_reload(entry.entry_id)
+    await hass.async_block_till_done()
+    assert hass.data[DOMAIN][entry.entry_id].planner.settings.kids_back_early == time(16, 30)

@@ -37,6 +37,20 @@ from .const import (
     CONF_BATT_FLOOR,
     CONF_BATT_POWER,
     CONF_BATT_SOC,
+    CONF_CHLOE_WORK,
+    CONF_COWORK,
+    CONF_HOLIDAY_TODAY,
+    CONF_HOLIDAY_TOMORROW,
+    CONF_KIDS_CALENDARS,
+    CONF_ME,
+    CONF_PRESENCE,
+    CONF_SALON_LIGHTS,
+    CONF_SALON_TV,
+    CONF_WORKDAY,
+    CONF_ZONE_BUREAU,
+    CONF_ZONE_KIDS,
+    CONF_ZONE_PARENTS,
+    CONF_ZONE_SALON,
     CONF_CLIM_MODE,
     CONF_CLIM_ZONES,
     CONF_CLIM_POWER,
@@ -299,7 +313,8 @@ class ApplianceWatchOptionsFlow(OptionsFlow):
         """The home battery and the clim; the ESS levers stay unused until
         « Pilotage batterie » is switched on."""
         if user_input is not None:
-            return self.async_create_entry(data={**self._appliances, **user_input})
+            self._appliances = {**self._appliances, **user_input}
+            return await self.async_step_climat()
 
         entry = self.config_entry
         spec, setpoint = BatterySpec(), SetpointConfig()
@@ -329,3 +344,40 @@ class ApplianceWatchOptionsFlow(OptionsFlow):
         schema[vol.Required(CONF_ESS_CHARGE_W, default=entry_value(
             entry, CONF_ESS_CHARGE_W, ChargeRate().bulk_w))] = _number(500, 5000, 100, "W")
         return self.async_show_form(step_id="batterie", data_schema=vol.Schema(schema))
+
+    async def async_step_climat(self, user_input: dict[str, Any] | None = None
+                                ) -> ConfigFlowResult:
+        """The clim planner: left without the salon's zone, it is off. It only
+        observes — nothing is written to the clim."""
+        if user_input is not None:
+            return self.async_create_entry(data={**self._appliances, **user_input})
+
+        entry = self.config_entry
+        schema: dict[Any, Any] = {}
+        for key, chooser in CLIMATE_ENTITIES:
+            schema.update(_optional_entity(entry, key, chooser))
+        for key, chooser in CLIMATE_LISTS:
+            schema[vol.Optional(key, default=entry_value(entry, key, []))] = chooser
+        return self.async_show_form(step_id="climat", data_schema=vol.Schema(schema))
+
+
+ZONE = selector.EntitySelector(selector.EntitySelectorConfig(domain="climate"))
+CALENDAR = selector.EntitySelector(selector.EntitySelectorConfig(domain="calendar"))
+CLIMATE_ENTITIES: tuple[tuple[str, selector.EntitySelector], ...] = (
+    (CONF_ZONE_SALON, ZONE), (CONF_ZONE_BUREAU, ZONE), (CONF_ZONE_PARENTS, ZONE),
+    (CONF_PRESENCE, selector.EntitySelector(selector.EntitySelectorConfig(
+        domain=["input_boolean", "binary_sensor"]))),
+    (CONF_ME, selector.EntitySelector(selector.EntitySelectorConfig(
+        domain=["person", "device_tracker", "input_boolean", "binary_sensor"]))),
+    (CONF_WORKDAY, BINARY), (CONF_HOLIDAY_TODAY, ANY_SENSOR),
+    (CONF_HOLIDAY_TOMORROW, ANY_SENSOR),
+    (CONF_CHLOE_WORK, CALENDAR), (CONF_COWORK, CALENDAR),
+    (CONF_SALON_TV, selector.EntitySelector(selector.EntitySelectorConfig(
+        domain="media_player"))),
+)
+CLIMATE_LISTS: tuple[tuple[str, selector.EntitySelector], ...] = (
+    (CONF_ZONE_KIDS, CLIMATES),
+    (CONF_KIDS_CALENDARS, selector.EntitySelector(selector.EntitySelectorConfig(
+        domain="calendar", multiple=True))),
+    (CONF_SALON_LIGHTS, LIGHTS),
+)

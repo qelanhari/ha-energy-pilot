@@ -25,6 +25,7 @@ from homeassistant.helpers.update_coordinator import DataUpdateCoordinator
 from homeassistant.util import dt as dt_util
 
 from .battery_manager import BatteryManager
+from .climate_planner import ClimatePlanner
 from .const import (
     CONF_DISHWASHER_NOMINAL,
     CONF_DRYER_NOMINAL,
@@ -167,6 +168,7 @@ class ApplianceCoordinator(DataUpdateCoordinator[dict[str, WatcherState]]):
         self.forecast = SolarForecastSource(hass, entry)
         self.router = SolarRouter(hass, entry, self._state, self.forecast)
         self.battery = BatteryManager(hass, entry, self._state, self.router)
+        self.planner = ClimatePlanner(hass, entry, self._state, self.battery)
         self.indicator = Indicator(hass, entry)
         self.states: dict[str, WatcherState] = {
             watcher: WatcherState(appliance=watcher)
@@ -187,6 +189,7 @@ class ApplianceCoordinator(DataUpdateCoordinator[dict[str, WatcherState]]):
         await self._load_state()
         await self.router.async_load()
         await self.battery.async_load()
+        await self.planner.async_load()
         await self.indicator.async_setup()
         self._washer_entities = self._find_washer_entities()
         self.solar.remote = self._washer_entities.remote
@@ -218,6 +221,7 @@ class ApplianceCoordinator(DataUpdateCoordinator[dict[str, WatcherState]]):
         # left the sun relaxed meanwhile. What stays is bounded (−20 W).
         await self.battery.async_flush()
         await self.router.async_flush()
+        await self.planner.async_flush()
         self.indicator.teardown()
         while self._unsubscribe:
             self._unsubscribe.pop()()
@@ -367,6 +371,8 @@ class ApplianceCoordinator(DataUpdateCoordinator[dict[str, WatcherState]]):
                                   battery=battery)
         # After the router: it reads the sky the battery's night is weighed on.
         await self.battery.process(now)
+        # After the battery: the rooms it learned and its SoC.
+        await self.planner.process(now)
 
     def _unidentified_w(self) -> float | None:
         """The residual less the dishwasher's own step: the house's base draw."""

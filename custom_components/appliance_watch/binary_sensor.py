@@ -17,6 +17,7 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
 from .battery_entities import battery_binary_sensors
+from .climate_entities import climate_binary_sensors
 from .const import DOMAIN, WASHER, WATCHERS
 from .coordinator import ApplianceCoordinator
 from .entity import ApplianceEntity
@@ -31,6 +32,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry,
     entities.append(WaitingForSunBinarySensor(coordinator))
     entities.append(SmartThinqProblemBinarySensor(coordinator))
     entities += battery_binary_sensors(coordinator)
+    entities += climate_binary_sensors(coordinator)
     async_add_entities(entities)
 
 

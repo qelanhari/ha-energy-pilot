@@ -591,6 +591,38 @@ replaced, so it may run again; it answers with what each room learned.
 Each change of plan, and each command sent, fires `appliance_watch_batterie`
 (`type`, `raison`, …).
 
+### Clim planner — each room's setpoint, observed before it is driven
+
+Options → « Planificateur clim »: which zone is the salon, the bureau, the
+parents' and the children's rooms; the house's presence and mine; the work
+calendar, the cowork calendar (« Cowork » events) and the children's; the
+salon's lights and TV. Without the salon's zone it is off. **It writes
+nothing to the clim** (0.23): « Plan clim » shows each room's setpoint now,
+why, and its next steps, next to what the old automations do.
+
+- **Who is home**, quarter by quarter over 24 h: presence and mine now;
+  then Chloé away during her work (± her commute), the children at school on
+  Mon/Tue/Thu/Fri outside the holidays until they come back with her (end of
+  work + commute, between 17:00 and 18:30), me away on a cowork day. An empty
+  house stays empty until someone is due back.
+- **Setpoints**: salon 22 °C (20 °C while Chloé and the children are out,
+  19 °C from 22:00, 18 °C once its lights are all out after 20:00 — unless
+  the TV plays), bureau 23 °C only once I am back on a workday (never
+  anticipated, never on a cowork day), the children's rooms 19 °C whenever
+  they are home and warm *by* their return, the parents' room 19 °C at night.
+  Away over 1 h, the salon holds 19 °C; over 6 h, 18 °C and the bedrooms 16 °C.
+- **Preheat**: a rise starts early by what the room needs, from the
+  temperature it will have drifted to — its learned heating speed (0.7 °C/h
+  until learned) — plus a quarter-hour.
+- **Rouge**: 06:00–22:00, salon and bureau −1 °C, −2 °C while the battery is
+  below the old automation's trajectory; the salon preheated to 22 °C in
+  off-peak from 04:00. Bedrooms never.
+
+Every time and setpoint is an entity of the « Planificateur clim » device,
+kept across restarts. « Clim sans demande » turns on after 15 min of the clim
+drawing ≥ 300 W while every room is satisfied — read from each zone's
+`hvac_action`, which ha-atlantic ≥ 1.4.6 infers from its regulation.
+
 ### Dishwasher stages
 
 Its heating *is* the detection signal, so the stage can be stated rather than

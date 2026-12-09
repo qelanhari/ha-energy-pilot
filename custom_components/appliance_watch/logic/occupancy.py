@@ -1,0 +1,222 @@
+"""Who is home, when: from presence, calendars and the school week.
+
+Pure — no `homeassistant` import.
+
+Only what is *known* now is read as fact: the house's presence and mine. The
+rest of the day is projected from the calendars and the household's rules:
+
+* Chloé is away during her work events, plus her commute on each side;
+* the children are at school on Mondays, Tuesdays, Thursdays and Fridays
+  outside the holidays (an unread holiday flag means school, as the old
+  automations did), from ``school_leave`` until they come back with Chloé —
+  the end of her work plus her commute, never before ``kids_back_early`` nor
+  after ``kids_back_late`` — and during their own calendar's events;
+* I am away during a « Cowork » event; otherwise I am taken to be home.
+
+While the house is empty now, it stays empty until someone is due back: the
+end of Chloé's work or the children's return. Unannounced, it stays empty.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, replace
+from datetime import date, datetime, time, timedelta
+
+# Mondays, Tuesdays, Thursdays and Fridays: no school on Wednesdays.
+SCHOOL_DAYS = frozenset({0, 1, 3, 4})
+
+
+@dataclass(frozen=True)
+class HouseSettings:
+    """The household's clock and setpoints, all settable from Home Assistant.
+
+    Defaults are the old automations' (07:00 salon, 08:00 bureau, 17:00
+    bedrooms, 22:00 salon 19 °C, Chloé's salon 30 min before her work ends)
+    and the owner's rules of 09/12 (bureau 23 °C, absence floors).
+    """
+
+    wake_weekday: time = time(7, 0)
+    wake_weekend: time = time(7, 0)
+    work_start: time = time(8, 0)
+    work_end: time = time(18, 0)
+    school_leave: time = time(8, 30)
+    bedrooms_morning: time = time(6, 0)
+    bedrooms_evening: time = time(17, 0)
+    kids_back_early: time = time(17, 0)
+    kids_back_late: time = time(18, 30)
+    salon_evening: time = time(22, 0)
+    salon_bed: time = time(23, 30)
+    evening_start: time = time(20, 0)
+    chloe_commute_min: float = 30
+    lights_off_min: float = 5
+    short_absence_h: float = 1
+    long_absence_h: float = 6
+    salon_c: float = 22
+    bureau_c: float = 23
+    bedroom_c: float = 19
+    salon_alone_c: float = 20
+    salon_evening_c: float = 19
+    absence_c: float = 19
+    salon_floor_c: float = 18
+    bedroom_floor_c: float = 16
+    rouge_max_cut_c: float = 2
+
+    @property
+    def commute(self) -> timedelta:
+        return timedelta(minutes=self.chloe_commute_min)
+
+
+@dataclass(frozen=True)
+class Span:
+    start: datetime
+    end: datetime
+
+    def covers(self, at: datetime) -> bool:
+        return self.start <= at < self.end
+
+
+@dataclass(frozen=True)
+class HouseInputs:
+    """What is read now. ``None`` is unread, never "no"."""
+
+    home: bool | None
+    home_since: datetime | None  # when the house's presence last changed
+    me_home: bool | None
+    workday_today: bool | None = None
+    holiday_today: bool | None = None
+    holiday_tomorrow: bool | None = None
+    chloe_work: tuple[Span, ...] = ()
+    cowork: tuple[Span, ...] = ()
+    kids_away: tuple[Span, ...] = ()
+    salon_dark_since: datetime | None = None  # every salon light off since
+    tv_on: bool = False
+
+
+def _at(day: date, clock: time, tz: object) -> datetime:
+    return datetime.combine(day, clock, tzinfo=tz)  # type: ignore[arg-type]
+
+
+class Occupancy:
+    """Answers "who is home at ``at``" for the next day and a half."""
+
+    def __init__(self, now: datetime, inputs: HouseInputs, settings: HouseSettings) -> None:
+        self.now = now
+        self.inputs = inputs
+        self.settings = settings
+        # The house's presence does not count me (Apple Home): I am home, it is.
+        if inputs.home is False and inputs.me_home is True:
+            self.inputs = inputs = replace(inputs, home=True)
+        self._return = self._announced_return() if inputs.home is False else None
+
+    # ------------------------------------------------------------ the week
+
+    def workday(self, day: date) -> bool:
+        if day == self.now.date() and self.inputs.workday_today is not None:
+            return self.inputs.workday_today
+        return day.weekday() < 5
+
+    def school_day(self, day: date) -> bool:
+        if day.weekday() not in SCHOOL_DAYS:
+            return False
+        if day == self.now.date():
+            return self.inputs.holiday_today is not True
+        if day == self.now.date() + timedelta(days=1):
+            return self.inputs.holiday_tomorrow is not True
+        return True
+
+    def wake(self, day: date) -> time:
+        settings = self.settings
+        return settings.wake_weekday if self.workday(day) else settings.wake_weekend
+
+    # -------------------------------------------------------------- people
+
+    def chloe_work_on(self, day: date) -> Span | None:
+        spans = [span for span in self.inputs.chloe_work if span.end.date() == day]
+        return max(spans, key=lambda span: span.end) if spans else None
+
+    def chloe_home(self, at: datetime) -> bool:
+        commute = self.settings.commute
+        return not any(span.start - commute <= at < span.end + commute
+                       for span in self.inputs.chloe_work)
+
+    def kids_back(self, day: date) -> datetime:
+        """When the children are back from school, with Chloé."""
+        settings, tz = self.settings, self.now.tzinfo
+        early = _at(day, settings.kids_back_early, tz)
+        late = _at(day, settings.kids_back_late, tz)
+        work = self.chloe_work_on(day)
+        if work is None:
+            return early
+        return min(max(work.end + settings.commute, early), late)
+
+    def kids_home(self, at: datetime) -> bool:
+        day = at.date()
+        if any(span.covers(at) for span in self.inputs.kids_away):
+            return False
+        if not self.school_day(day):
+            return True
+        return not _at(day, self.settings.school_leave, at.tzinfo) <= at < self.kids_back(day)
+
+    def me_home(self, at: datetime) -> bool | None:
+        """Mine is read now; later, only a cowork says I am out."""
+        if any(span.covers(at) for span in self.inputs.cowork):
+            return False
+        if at <= self.now + timedelta(minutes=15):
+            return self.inputs.me_home
+        return True
+
+    # ------------------------------------------------------------ the house
+
+    def _announced_return(self) -> datetime | None:
+        """While the house is empty: the first time someone is due back."""
+        now, due = self.now, []
+        for span in self.inputs.chloe_work:
+            if span.end + self.settings.commute > now:
+                due.append(span.end + self.settings.commute)
+        for offset in (0, 1):
+            day = now.date() + timedelta(days=offset)
+            if self.school_day(day):
+                back = self.kids_back(day)
+                if back > now and not _at(day, self.settings.school_leave, now.tzinfo) > now:
+                    due.append(back)
+        return min(due) if due else None
+
+    def home(self, at: datetime) -> bool:
+        if self.inputs.home is False:
+            if self._return is None or at < self._return:
+                return False
+        elif at <= self.now + timedelta(minutes=15):
+            return self.inputs.home is not False
+        return self.chloe_home(at) or self.kids_home(at) or self.me_home(at) is not False
+
+    def away_since(self, at: datetime, step: timedelta) -> datetime | None:
+        """When the empty house that ``at`` falls in began; None if someone is home."""
+        if self.home(at):
+            return None
+        start = at
+        while start > self.now:
+            before = start - step
+            if before < self.now or self.home(before):
+                break
+            start = before
+        if start <= self.now + step and self.inputs.home is False:
+            return self.inputs.home_since or self.now
+        return start
+
+    def absence(self, at: datetime, step: timedelta) -> timedelta:
+        since = self.away_since(at, step)
+        return timedelta(0) if since is None else at - since
+
+    # ------------------------------------------------------------ the salon
+
+    def salon_bedtime(self, day: date) -> datetime:
+        """Its lights out after the evening began (TV off), or the limit."""
+        settings, tz = self.settings, self.now.tzinfo
+        limit = _at(day, settings.salon_bed, tz)
+        dark = self.inputs.salon_dark_since
+        if (dark is not None and not self.inputs.tv_on and day == self.now.date()
+                and dark >= _at(day, settings.evening_start, tz)):
+            out = dark + timedelta(minutes=settings.lights_off_min)
+            if out <= self.now:
+                return min(out, limit)
+        return limit

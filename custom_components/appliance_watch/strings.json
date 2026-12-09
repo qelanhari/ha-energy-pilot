@@ -144,6 +144,26 @@
           "ess_slot_enabled_entity": "Un créneau de charge programmée du GX, réservé au pilote : armé la veille d'un jour Rouge ou pour finir un équilibrage, le plus tard possible pour finir à 05:55, désarmé le jour. Début, durée et SoC sont requis avec lui.",
           "ess_charge_power_w": "La charge de nuit commence aussi tard que possible pour finir à 05:55 ; mettre la limite de charge du GX si elle est plus basse que 3 000 W."
         }
+      },
+      "climat": {
+        "title": "Planificateur clim (observation)",
+        "description": "Calcule la consigne de chaque pièce d'après la présence, les calendriers et l'école, et l'affiche dans « Plan clim ». Il n'écrit rien sur la clim. Sans la zone du salon, il est désactivé.",
+        "data": {
+          "zone_salon_entity": "Zone du salon",
+          "zone_bureau_entity": "Zone du bureau",
+          "zone_parents_entity": "Zone de la chambre parentale",
+          "zone_kids_entities": "Zones des chambres des enfants",
+          "presence_entity": "Présence de la maison",
+          "me_entity": "Ma présence (bureau)",
+          "workday_entity": "Jour ouvré",
+          "holiday_today_entity": "Vacances scolaires aujourd'hui",
+          "holiday_tomorrow_entity": "Vacances scolaires demain",
+          "chloe_work_calendar": "Calendrier de travail de Chloé",
+          "cowork_calendar": "Calendrier des jours de cowork (événements « Cowork »)",
+          "kids_calendars": "Calendriers des enfants (absences)",
+          "salon_lights": "Lumières du salon (toutes éteintes le soir = coucher)",
+          "salon_tv_entity": "TV du salon (en lecture = pas couché)"
+        }
       }
     }
   },
@@ -160,6 +180,9 @@
       },
       "batterie_saine": {
         "name": "Batterie disponible"
+      },
+      "clim_sans_demande": {
+        "name": "Clim sans demande"
       }
     },
     "button": {
@@ -303,6 +326,9 @@
       },
       "clim_pieces": {
         "name": "Clim : apprentissage des pièces"
+      },
+      "plan_clim": {
+        "name": "Plan clim"
       }
     },
     "switch": {
@@ -346,6 +372,83 @@
     "number": {
       "vitesse_manuelle_piscine": {
         "name": "Vitesse manuelle de la piscine"
+      },
+      "chloe_commute_min": {
+        "name": "Trajet de Chloé"
+      },
+      "lights_off_min": {
+        "name": "Lumières éteintes depuis"
+      },
+      "short_absence_h": {
+        "name": "Absence courte"
+      },
+      "long_absence_h": {
+        "name": "Absence longue"
+      },
+      "salon_c": {
+        "name": "Consigne salon"
+      },
+      "bureau_c": {
+        "name": "Consigne bureau"
+      },
+      "bedroom_c": {
+        "name": "Consigne chambres"
+      },
+      "salon_alone_c": {
+        "name": "Salon, Chloé et enfants dehors"
+      },
+      "salon_evening_c": {
+        "name": "Salon en soirée"
+      },
+      "absence_c": {
+        "name": "Consigne en absence"
+      },
+      "salon_floor_c": {
+        "name": "Plancher du salon"
+      },
+      "bedroom_floor_c": {
+        "name": "Plancher des chambres"
+      },
+      "rouge_max_cut_c": {
+        "name": "Baisse maximale en jour rouge"
+      }
+    },
+    "time": {
+      "wake_weekday": {
+        "name": "Réveil (jours ouvrés)"
+      },
+      "wake_weekend": {
+        "name": "Réveil (week-end)"
+      },
+      "work_start": {
+        "name": "Début du travail"
+      },
+      "work_end": {
+        "name": "Fin du travail"
+      },
+      "school_leave": {
+        "name": "Départ à l'école"
+      },
+      "bedrooms_morning": {
+        "name": "Fin de nuit des chambres"
+      },
+      "bedrooms_evening": {
+        "name": "Début de nuit des chambres"
+      },
+      "kids_back_early": {
+        "name": "Retour des enfants au plus tôt"
+      },
+      "kids_back_late": {
+        "name": "Retour des enfants au plus tard"
+      },
+      "salon_evening": {
+        "name": "Salon en soirée"
+      },
+      "salon_bed": {
+        "name": "Coucher du salon (au plus tard)"
+      },
+      "evening_start": {
+        "name": "Début de soirée (lumières éteintes = coucher)"
       }
     }
   },

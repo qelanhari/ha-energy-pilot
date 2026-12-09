@@ -133,6 +133,24 @@ CONF_CLIM_MODE: Final = "clim_mode_entity"
 # The zones (one thermostat per room): learned, each on its own thermostat.
 CONF_CLIM_ZONES: Final = "clim_zone_entities"
 
+# The clim planner (observation): which zone is which room, who is home,
+# and the calendars that say when. Without the salon zone, it is left out.
+CLIMATE: Final = "climat"
+CONF_ZONE_SALON: Final = "zone_salon_entity"
+CONF_ZONE_BUREAU: Final = "zone_bureau_entity"
+CONF_ZONE_PARENTS: Final = "zone_parents_entity"
+CONF_ZONE_KIDS: Final = "zone_kids_entities"
+CONF_PRESENCE: Final = "presence_entity"
+CONF_ME: Final = "me_entity"
+CONF_WORKDAY: Final = "workday_entity"
+CONF_HOLIDAY_TODAY: Final = "holiday_today_entity"
+CONF_HOLIDAY_TOMORROW: Final = "holiday_tomorrow_entity"
+CONF_CHLOE_WORK: Final = "chloe_work_calendar"
+CONF_COWORK: Final = "cowork_calendar"
+CONF_KIDS_CALENDARS: Final = "kids_calendars"
+CONF_SALON_LIGHTS: Final = "salon_lights"
+CONF_SALON_TV: Final = "salon_tv_entity"
+
 # Detection knobs surfaced in the Options flow. Their defaults live in the
 # logic dataclasses; see README.md for the traces they were measured from.
 CONF_STEP_MIN: Final = "step_min_w"

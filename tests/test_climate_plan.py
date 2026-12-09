@@ -1,0 +1,230 @@
+"""The clim planner: who is home, and each room's setpoint, quarter by quarter."""
+
+from __future__ import annotations
+
+from datetime import datetime, timedelta
+from zoneinfo import ZoneInfo
+
+from custom_components.appliance_watch.logic.clim_watch import ClimWatch
+from custom_components.appliance_watch.logic.climate_plan import (
+    BUREAU,
+    KIDS,
+    PARENTS,
+    SALON,
+    Energy,
+    Room,
+    ZonePlan,
+    plan_house,
+    trajectory_pct,
+)
+from custom_components.appliance_watch.logic.occupancy import (
+    HouseInputs,
+    HouseSettings,
+    Occupancy,
+    Span,
+)
+
+TZ = ZoneInfo("Europe/Paris")
+# Tuesday 08/12/2026 (school), Wednesday 09/12 (no school).
+TUESDAY = datetime(2026, 12, 8, tzinfo=TZ)
+WEDNESDAY = datetime(2026, 12, 9, tzinfo=TZ)
+ROOMS = {
+    "salon": Room(SALON, temp_c=20.0, rate_c_h=1.2, loss_per_h=0.02),
+    "bureau": Room(BUREAU, temp_c=19.0, rate_c_h=1.8, loss_per_h=0.01),
+    "parents": Room(PARENTS, temp_c=19.5, loss_per_h=0.02),
+    "malo": Room(KIDS, temp_c=17.0, rate_c_h=0.7, loss_per_h=0.004),
+}
+
+
+def at(day: datetime, hour: int, minute: int = 0) -> datetime:
+    return day.replace(hour=hour, minute=minute)
+
+
+def work(day: datetime, start: tuple[int, int], end: tuple[int, int]) -> Span:
+    return Span(at(day, *start), at(day, *end))
+
+
+def plan(now: datetime, energy: Energy | None = None, **inputs: object) -> dict[str, ZonePlan]:
+    values: dict[str, object] = {"home": True, "home_since": None, "me_home": True,
+                                 "workday_today": now.weekday() < 5}
+    values.update(inputs)
+    occ = Occupancy(now, HouseInputs(**values), HouseSettings())  # type: ignore[arg-type]
+    return plan_house(now, occ, ROOMS, energy or Energy(outdoor_c=8.0))
+
+
+def target(zone_plan: ZonePlan, when: datetime) -> float | None:
+    current = zone_plan.steps[0].want
+    for step in zone_plan.steps:
+        if step.start > when:
+            break
+        current = step.want
+    return current.target_c
+
+
+def reason(zone_plan: ZonePlan, when: datetime) -> str:
+    current = zone_plan.steps[0].want
+    for step in zone_plan.steps:
+        if step.start > when:
+            break
+        current = step.want
+    return current.reason
+
+
+# ------------------------------------------------------------------ children
+
+
+def test_school_day_kids_rooms_are_warm_when_chloe_brings_them_back() -> None:
+    """Chloé 10:30-18:00: back at 18:30 (the late bound), room at 19 by then."""
+    plans = plan(at(TUESDAY, 12), chloe_work=(work(TUESDAY, (10, 30), (18, 0)),))
+    assert target(plans["malo"], at(TUESDAY, 12)) == 16
+    assert target(plans["malo"], at(TUESDAY, 18, 30)) == 19
+
+
+def test_kids_room_preheats_before_their_return() -> None:
+    plans = plan(at(TUESDAY, 12), chloe_work=(work(TUESDAY, (10, 30), (18, 0)),))
+    assert "préchauffe" in reason(plans["malo"], at(TUESDAY, 17, 30))
+
+
+def test_early_work_still_brings_them_back_at_17() -> None:
+    """Chloé 08:30-16:00: back at 17:00, not 16:30."""
+    plans = plan(at(TUESDAY, 9), chloe_work=(work(TUESDAY, (8, 30), (16, 0)),))
+    assert target(plans["malo"], at(TUESDAY, 17)) == 19
+    assert "17:00" in reason(plans["malo"], at(TUESDAY, 16, 45))
+
+
+def test_wednesday_kids_are_home_all_day() -> None:
+    plans = plan(at(WEDNESDAY, 9))
+    assert target(plans["malo"], at(WEDNESDAY, 11)) == 19
+
+
+def test_holidays_kids_are_home() -> None:
+    plans = plan(at(TUESDAY, 9), holiday_today=True)
+    assert target(plans["malo"], at(TUESDAY, 11)) == 19
+
+
+# -------------------------------------------------------------------- bureau
+
+
+def test_bureau_heats_only_once_i_am_back() -> None:
+    plans = plan(at(TUESDAY, 8, 40), me_home=True)
+    assert target(plans["bureau"], at(TUESDAY, 8, 40)) == 23
+
+
+def test_bureau_does_not_anticipate_my_return() -> None:
+    plans = plan(at(TUESDAY, 8, 10), me_home=False)
+    assert target(plans["bureau"], at(TUESDAY, 8, 10)) is None
+
+
+def test_cowork_keeps_the_bureau_off_even_home() -> None:
+    plans = plan(at(TUESDAY, 9), cowork=(work(TUESDAY, (8, 0), (18, 0)),))
+    assert target(plans["bureau"], at(TUESDAY, 10)) is None
+
+
+def test_bureau_projected_is_conditional() -> None:
+    plans = plan(at(TUESDAY, 6))
+    assert "si tu es là" in reason(plans["bureau"], at(TUESDAY, 9))
+
+
+# --------------------------------------------------------------------- salon
+
+
+def test_salon_alone_at_home_holds_20() -> None:
+    plans = plan(at(TUESDAY, 10), chloe_work=(work(TUESDAY, (8, 30), (16, 0)),))
+    assert target(plans["salon"], at(TUESDAY, 10)) == 20
+
+
+def test_salon_comfortable_when_chloe_is_back() -> None:
+    plans = plan(at(TUESDAY, 10), chloe_work=(work(TUESDAY, (8, 30), (16, 0)),))
+    assert target(plans["salon"], at(TUESDAY, 16, 30)) == 22
+
+
+def test_salon_lights_out_is_bedtime() -> None:
+    now = at(TUESDAY, 21, 30)
+    plans = plan(now, salon_dark_since=at(TUESDAY, 21, 20))
+    assert reason(plans["salon"], now) == "coucher"
+
+
+def test_salon_lights_out_with_the_tv_on_is_not_bedtime() -> None:
+    now = at(TUESDAY, 21, 30)
+    plans = plan(now, salon_dark_since=at(TUESDAY, 21, 20), tv_on=True)
+    assert reason(plans["salon"], now) == "confort"
+
+
+# ------------------------------------------------------------------- absence
+
+
+def test_me_home_is_the_house_home() -> None:
+    """09/12: the house read away at 14:49 while I was home."""
+    now = at(WEDNESDAY, 17)
+    plans = plan(now, home=False, home_since=now - timedelta(hours=3), me_home=True)
+    assert target(plans["salon"], now) == 22
+
+
+def test_short_absence_changes_nothing() -> None:
+    now = at(WEDNESDAY, 14)
+    plans = plan(now, home=False, home_since=now - timedelta(minutes=45), me_home=False)
+    assert target(plans["salon"], now) == 22
+
+
+def test_absence_of_three_hours_lowers_the_salon_only() -> None:
+    now = at(WEDNESDAY, 14)
+    plans = plan(now, home=False, home_since=now - timedelta(hours=3), me_home=False)
+    assert (target(plans["salon"], now), target(plans["malo"], now)) == (19, 19)
+
+
+def test_long_absence_keeps_floors() -> None:
+    now = at(WEDNESDAY, 20)
+    plans = plan(now, home=False, home_since=now - timedelta(hours=7), me_home=False)
+    assert (target(plans["salon"], now), target(plans["malo"], now)) == (18, 16)
+
+
+def test_announced_return_ends_the_absence() -> None:
+    """Out with Chloé at work: back at the end of her work and commute."""
+    now = at(WEDNESDAY, 14)
+    plans = plan(now, home=False, home_since=at(WEDNESDAY, 8), me_home=False,
+                 chloe_work=(work(WEDNESDAY, (8, 0), (16, 0)),))
+    assert target(plans["salon"], at(WEDNESDAY, 16, 30)) == 22
+
+
+# --------------------------------------------------------------------- rouge
+
+
+def test_rouge_cuts_salon_by_one_with_the_battery_on_track() -> None:
+    plans = plan(at(TUESDAY, 9), Energy(rouge_today=True, soc_pct=90, outdoor_c=8.0))
+    assert target(plans["salon"], at(TUESDAY, 19)) == 21
+
+
+def test_rouge_cuts_by_two_below_the_trajectory() -> None:
+    plans = plan(at(TUESDAY, 9), Energy(rouge_today=True, soc_pct=40, outdoor_c=8.0))
+    assert target(plans["salon"], at(TUESDAY, 19)) == 20
+
+
+def test_rouge_never_cuts_bedrooms() -> None:
+    plans = plan(at(TUESDAY, 9), Energy(rouge_today=True, soc_pct=40, outdoor_c=8.0))
+    assert target(plans["malo"], at(TUESDAY, 20)) == 19
+
+
+def test_rouge_eve_preheats_the_salon_in_off_peak() -> None:
+    plans = plan(at(TUESDAY, 23), Energy(rouge_tomorrow=True, soc_pct=90, outdoor_c=8.0))
+    assert target(plans["salon"], at(TUESDAY, 23) + timedelta(hours=5, minutes=30)) == 22
+
+
+def test_trajectory_is_the_old_automations() -> None:
+    assert (trajectory_pct(at(TUESDAY, 18)), trajectory_pct(at(TUESDAY, 22))) == (51, 23)
+
+
+# --------------------------------------------------------------- clim watch
+
+
+def test_clim_drawing_without_demand_for_15_min_alerts() -> None:
+    watch, now = ClimWatch(), at(TUESDAY, 20)
+    watch.feed(now, 900, calling=False)
+    watch.feed(now + timedelta(minutes=15), 900, calling=False)
+    assert watch.alert(now + timedelta(minutes=15))
+
+
+def test_a_zone_calling_clears_it() -> None:
+    watch, now = ClimWatch(), at(TUESDAY, 20)
+    watch.feed(now, 900, calling=False)
+    watch.feed(now + timedelta(minutes=10), 900, calling=True)
+    assert not watch.alert(now + timedelta(minutes=20))

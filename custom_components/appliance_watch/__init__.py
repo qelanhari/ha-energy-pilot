@@ -14,6 +14,12 @@ PLATFORMS: list[Platform] = [Platform.BINARY_SENSOR, Platform.BUTTON, Platform.N
                              Platform.SELECT, Platform.SENSOR, Platform.SWITCH]
 
 
+def _platforms(coordinator: ApplianceCoordinator) -> list[Platform]:
+    """The planner's settings are its only `time` entities: without it, the
+    `time` domain is not loaded at all."""
+    return [*PLATFORMS, Platform.TIME] if coordinator.planner.configured else PLATFORMS
+
+
 async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     coordinator = ApplianceCoordinator(hass, entry)
     await coordinator.async_setup()
@@ -21,15 +27,16 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
 
     hass.data.setdefault(DOMAIN, {})[entry.entry_id] = coordinator
     async_register(hass)
-    await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
+    await hass.config_entries.async_forward_entry_setups(entry, _platforms(coordinator))
     entry.async_on_unload(entry.add_update_listener(_async_update_listener))
     return True
 
 
 async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
-    unloaded = await hass.config_entries.async_unload_platforms(entry, PLATFORMS)
+    coordinator: ApplianceCoordinator = hass.data[DOMAIN][entry.entry_id]
+    unloaded = await hass.config_entries.async_unload_platforms(entry, _platforms(coordinator))
     if unloaded:
-        coordinator: ApplianceCoordinator = hass.data[DOMAIN].pop(entry.entry_id)
+        hass.data[DOMAIN].pop(entry.entry_id)
         await coordinator.async_teardown()
     return unloaded
 

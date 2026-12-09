@@ -144,6 +144,26 @@
           "ess_slot_enabled_entity": "One scheduled-charge slot of the GX, reserved for the pilot: armed on the eve of a Rouge day or to finish a balancing, as late as ends at 05:55, disarmed by day. Start, duration and SoC are required with it.",
           "ess_charge_power_w": "The night charge starts as late as possible to end at 05:55; set the GX's charge power limit here if it is below 3,000 W."
         }
+      },
+      "climat": {
+        "title": "Clim planner (observation)",
+        "description": "Works out each room's setpoint from presence, calendars and school, and shows it in « Plan clim ». Writes nothing to the clim. Without the salon's zone, it is off.",
+        "data": {
+          "zone_salon_entity": "Living room zone",
+          "zone_bureau_entity": "Office zone",
+          "zone_parents_entity": "Parents' bedroom zone",
+          "zone_kids_entities": "Children's bedroom zones",
+          "presence_entity": "House presence",
+          "me_entity": "My presence (office)",
+          "workday_entity": "Workday",
+          "holiday_today_entity": "School holidays today",
+          "holiday_tomorrow_entity": "School holidays tomorrow",
+          "chloe_work_calendar": "Chloé's work calendar",
+          "cowork_calendar": "Cowork calendar (« Cowork » events)",
+          "kids_calendars": "Children's calendars (away)",
+          "salon_lights": "Living room lights (all off in the evening = bedtime)",
+          "salon_tv_entity": "Living room TV (playing = not in bed)"
+        }
       }
     }
   },
@@ -160,6 +180,9 @@
       },
       "batterie_saine": {
         "name": "Battery available"
+      },
+      "clim_sans_demande": {
+        "name": "Clim drawing without demand"
       }
     },
     "button": {
@@ -303,6 +326,9 @@
       },
       "clim_pieces": {
         "name": "Clim: rooms learned"
+      },
+      "plan_clim": {
+        "name": "Clim plan"
       }
     },
     "switch": {
@@ -346,6 +372,83 @@
     "number": {
       "vitesse_manuelle_piscine": {
         "name": "Pool manual speed"
+      },
+      "chloe_commute_min": {
+        "name": "Chloé's commute"
+      },
+      "lights_off_min": {
+        "name": "Lights off for"
+      },
+      "short_absence_h": {
+        "name": "Short absence"
+      },
+      "long_absence_h": {
+        "name": "Long absence"
+      },
+      "salon_c": {
+        "name": "Living room setpoint"
+      },
+      "bureau_c": {
+        "name": "Office setpoint"
+      },
+      "bedroom_c": {
+        "name": "Bedroom setpoint"
+      },
+      "salon_alone_c": {
+        "name": "Living room, Chloé and children out"
+      },
+      "salon_evening_c": {
+        "name": "Living room, evening"
+      },
+      "absence_c": {
+        "name": "Setpoint while away"
+      },
+      "salon_floor_c": {
+        "name": "Living room floor"
+      },
+      "bedroom_floor_c": {
+        "name": "Bedroom floor"
+      },
+      "rouge_max_cut_c": {
+        "name": "Largest cut on a Rouge day"
+      }
+    },
+    "time": {
+      "wake_weekday": {
+        "name": "Wake-up (workdays)"
+      },
+      "wake_weekend": {
+        "name": "Wake-up (weekend)"
+      },
+      "work_start": {
+        "name": "Work starts"
+      },
+      "work_end": {
+        "name": "Work ends"
+      },
+      "school_leave": {
+        "name": "Leaving for school"
+      },
+      "bedrooms_morning": {
+        "name": "Bedrooms' night ends"
+      },
+      "bedrooms_evening": {
+        "name": "Bedrooms' night starts"
+      },
+      "kids_back_early": {
+        "name": "Children back, earliest"
+      },
+      "kids_back_late": {
+        "name": "Children back, latest"
+      },
+      "salon_evening": {
+        "name": "Living room, evening"
+      },
+      "salon_bed": {
+        "name": "Living room bedtime (latest)"
+      },
+      "evening_start": {
+        "name": "Evening starts (lights off = bedtime)"
       }
     }
   },

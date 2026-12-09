@@ -9,7 +9,7 @@ from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 from homeassistant.util import dt as dt_util
 
-from .const import BATTERY, DISHWASHER, DOMAIN, DRYER, ROUTER, WASHER
+from .const import BATTERY, CLIMATE, DISHWASHER, DOMAIN, DRYER, ROUTER, WASHER
 from .coordinator import ApplianceCoordinator, WatcherState
 
 # How often a noisy entity may write. The recorder keeps every write whose
@@ -18,9 +18,11 @@ from .coordinator import ApplianceCoordinator, WatcherState
 QUIET_WRITE_S = 60
 
 DEVICE_NAMES = {DISHWASHER: "Lave-vaisselle", WASHER: "Lave-linge", DRYER: "Sèche-linge",
-                ROUTER: "Routeur solaire", BATTERY: "Batterie"}
+                ROUTER: "Routeur solaire", BATTERY: "Batterie",
+                CLIMATE: "Planificateur clim"}
 MODELS = {WASHER: "Suivi par LG ThinQ", ROUTER: "Chauffe-eau et pompe piscine",
-          BATTERY: "Victron MultiPlus-II, clim"}
+          BATTERY: "Victron MultiPlus-II, clim",
+          CLIMATE: "Consignes des pièces (observation)"}
 
 
 class ApplianceEntity(CoordinatorEntity[ApplianceCoordinator]):

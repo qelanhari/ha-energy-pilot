@@ -1,0 +1,171 @@
+"""The « Planificateur clim » device: the plan, its settings, and the clim watch.
+
+Every entity is a view on :class:`climate_planner.ClimatePlanner`. They exist
+only when the salon's zone is configured.
+"""
+
+from __future__ import annotations
+
+from datetime import time
+from typing import Any
+
+from homeassistant.components.binary_sensor import BinarySensorDeviceClass, BinarySensorEntity
+from homeassistant.components.number import NumberEntity, NumberMode
+from homeassistant.components.sensor import SensorEntity
+from homeassistant.components.time import TimeEntity
+from homeassistant.const import EntityCategory, UnitOfTemperature, UnitOfTime
+from homeassistant.util import dt as dt_util
+
+from .climate_planner import NUMBER_SETTINGS, TIME_SETTINGS, ClimatePlanner
+from .const import CLIMATE
+from .coordinator import ApplianceCoordinator
+from .entity import QUIET_WRITE_S, ApplianceEntity
+from .logic.climate_plan import Step, Want, ZonePlan
+
+MAX_STEPS = 12
+
+
+class ClimateEntity(ApplianceEntity):
+    def __init__(self, coordinator: ApplianceCoordinator, key: str) -> None:
+        super().__init__(coordinator, CLIMATE, key)
+
+    @property
+    def planner(self) -> ClimatePlanner:
+        return self.coordinator.planner
+
+
+def _short(zone: str) -> str:
+    return zone.split(".", 1)[-1].removeprefix("zone_control_")
+
+
+def _setpoint(want: Want) -> str:
+    return "arrêt" if want.target_c is None else f"{want.target_c:g} °C"
+
+
+def _step(step: Step) -> str:
+    return f"{step.start:%H:%M} {_setpoint(step.want)} — {step.want.reason}"
+
+
+def _zone(plan: ZonePlan) -> dict[str, Any]:
+    following = plan.next
+    return {"consigne": plan.now.target_c, "raison": plan.now.reason,
+            "suivante": _step(following) if following else None,
+            "etapes": [_step(step) for step in plan.steps[:MAX_STEPS]]}
+
+
+class PlanSensor(ClimateEntity, SensorEntity):
+    """Now, each room's setpoint; in its attributes, why, and what comes next."""
+
+    _attr_icon = "mdi:home-thermometer"
+    _min_write_s = QUIET_WRITE_S
+
+    def __init__(self, coordinator: ApplianceCoordinator) -> None:
+        super().__init__(coordinator, "plan_clim")
+
+    @property
+    def native_value(self) -> str | None:
+        plans = self.planner.plans
+        if not plans:
+            return None
+        return " · ".join(f"{_short(zone)} {_setpoint(plan.now)}"
+                          for zone, plan in plans.items())[:255]
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any]:
+        planner, occ = self.planner, self.planner.occupancy
+        attributes: dict[str, Any] = {_short(zone): _zone(plan)
+                                      for zone, plan in planner.plans.items()}
+        if occ is not None:
+            today = occ.now.date()
+            attributes["maison_occupee"] = occ.inputs.home
+            attributes["moi_a_la_maison"] = occ.inputs.me_home
+            attributes["ecole_aujourd_hui"] = occ.school_day(today)
+            attributes["retour_enfants"] = (f"{occ.kids_back(today):%H:%M}"
+                                            if occ.school_day(today) else None)
+            attributes["coucher_salon"] = f"{occ.salon_bedtime(today):%H:%M}"
+        attributes["pilotage"] = "observation"
+        return attributes
+
+
+class ClimWithoutDemandSensor(ClimateEntity, BinarySensorEntity):
+    """On after 15 min of the clim drawing ≥ 300 W with every room satisfied."""
+
+    _attr_device_class = BinarySensorDeviceClass.PROBLEM
+    _attr_entity_category = EntityCategory.DIAGNOSTIC
+
+    def __init__(self, coordinator: ApplianceCoordinator) -> None:
+        super().__init__(coordinator, "clim_sans_demande")
+
+    @property
+    def is_on(self) -> bool:
+        return self.planner.watch.alert(dt_util.utcnow())
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any]:
+        since = self.planner.watch.since
+        return {"depuis": since.isoformat() if since else None}
+
+
+class SettingTime(ClimateEntity, TimeEntity):
+    _attr_entity_category = EntityCategory.CONFIG
+
+    def __init__(self, coordinator: ApplianceCoordinator, name: str) -> None:
+        super().__init__(coordinator, name)
+        self._name = name
+
+    @property
+    def native_value(self) -> time:
+        return getattr(self.planner.settings, self._name)
+
+    async def async_set_value(self, value: time) -> None:
+        await self.planner.async_set(self._name, value)
+        self.async_write_ha_state()
+
+
+def _bounds(name: str) -> tuple[float, float, float, str]:
+    if name.endswith("_c"):
+        return (0, 6, 0.5, UnitOfTemperature.CELSIUS) if "cut" in name else (
+            12, 28, 0.5, UnitOfTemperature.CELSIUS)
+    if name.endswith("_min"):
+        return 0, 120, 5, UnitOfTime.MINUTES
+    return 0, 48, 0.5, UnitOfTime.HOURS
+
+
+class SettingNumber(ClimateEntity, NumberEntity):
+    _attr_entity_category = EntityCategory.CONFIG
+    _attr_mode = NumberMode.BOX
+
+    def __init__(self, coordinator: ApplianceCoordinator, name: str) -> None:
+        super().__init__(coordinator, name)
+        self._name = name
+        low, high, step, unit = _bounds(name)
+        self._attr_native_min_value, self._attr_native_max_value = low, high
+        self._attr_native_step, self._attr_native_unit_of_measurement = step, unit
+
+    @property
+    def native_value(self) -> float:
+        return float(getattr(self.planner.settings, self._name))
+
+    async def async_set_native_value(self, value: float) -> None:
+        await self.planner.async_set(self._name, float(value))
+        self.async_write_ha_state()
+
+
+def climate_sensors(coordinator: ApplianceCoordinator) -> list[SensorEntity]:
+    return [PlanSensor(coordinator)] if coordinator.planner.configured else []
+
+
+def climate_binary_sensors(coordinator: ApplianceCoordinator) -> list[BinarySensorEntity]:
+    return [ClimWithoutDemandSensor(coordinator)] if coordinator.planner.configured else []
+
+
+def climate_times(coordinator: ApplianceCoordinator) -> list[TimeEntity]:
+    if not coordinator.planner.configured:
+        return []
+    return [SettingTime(coordinator, name) for name in TIME_SETTINGS]
+
+
+def climate_numbers(coordinator: ApplianceCoordinator) -> list[NumberEntity]:
+    if not coordinator.planner.configured:
+        return []
+    return [SettingNumber(coordinator, name) for name in NUMBER_SETTINGS]
