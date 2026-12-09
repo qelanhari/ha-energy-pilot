@@ -125,11 +125,11 @@ def salon_want(at: datetime, occ: Occupancy, energy: Energy) -> Want:
     if 4 <= at.hour < 6 and rouge_on(day, energy, occ.now):
         return Want(settings.salon_c, "préchauffe en HC (jour rouge)")
     if at < wake:
-        return Want(settings.salon_floor_c, "nuit")
+        return Want(settings.salon_night_c, "nuit")
     if at - wake < STEP:
         return Want(settings.salon_c, f"lever {wake:%H:%M}", ready_c=settings.salon_wake_c)
     if at >= occ.salon_bedtime(day):
-        return Want(settings.salon_floor_c, "coucher")
+        return Want(settings.salon_night_c, "coucher")
     if clock >= settings.salon_evening:
         return Want(settings.salon_evening_c, "soirée")
     if not occ.chloe_home(at) and not occ.kids_home(at):
@@ -295,7 +295,7 @@ def _salon_mornings(slots: list[datetime], wants: list[Want], occ: Occupancy
                     ) -> dict[date, datetime]:
     """Each morning, when the salon starts heating towards the wake."""
     mornings: dict[date, datetime] = {}
-    floor = occ.settings.salon_floor_c
+    floor = occ.settings.salon_night_c
     for i in range(1, len(slots)):
         at, day = slots[i], slots[i].date()
         if day in mornings or not 5 <= at.hour or at > occ.wake(day):

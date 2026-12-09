@@ -117,22 +117,22 @@ def test_up_at_0730_otherwise() -> None:
 
 
 def test_salon_needs_only_20_by_the_wake() -> None:
-    """18 → 20 °C at 1.2 °C/h is 1 h 40 (+15 min): from 05:45 for 07:30,
-    not from 03:45 as 22 °C would need."""
+    """Held at 19 °C overnight, 19 → 20 °C at 1.2 °C/h is 50 min (+15):
+    from 06:30 for 07:30, not from 04:45 as 22 °C would need."""
     room = ROOMS["salon"]
     ROOMS["salon"] = Room(SALON, temp_c=18.0, rate_c_h=1.2, loss_per_h=0.0001)
     try:
         plans = plan(at(TUESDAY, 1), chloe_work=(work(TUESDAY, (10, 30), (18, 0)),))
     finally:
         ROOMS["salon"] = room
-    assert (target(plans["salon"], at(TUESDAY, 5, 30)),
-            target(plans["salon"], at(TUESDAY, 5, 45))) == (18, 22)
+    assert (target(plans["salon"], at(TUESDAY, 6, 15)),
+            target(plans["salon"], at(TUESDAY, 6, 30))) == (19, 22)
 
 
 def test_bedrooms_stay_warm_until_the_salon_starts() -> None:
     plans = plan(at(TUESDAY, 1), chloe_work=(work(TUESDAY, (10, 30), (18, 0)),))
     salon_on = next(step.start for step in plans["salon"].steps
-                    if step.start.hour >= 5 and (step.want.target_c or 0) > 18)
+                    if step.start.hour >= 5 and (step.want.target_c or 0) > 19)
     assert (target(plans["parents"], salon_on - timedelta(minutes=15)),
             target(plans["parents"], salon_on)) == (19, 16)
 
@@ -177,6 +177,11 @@ def test_salon_lights_out_is_bedtime() -> None:
     now = at(TUESDAY, 21, 30)
     plans = plan(now, salon_dark_since=at(TUESDAY, 21, 20))
     assert reason(plans["salon"], now) == "coucher"
+
+
+def test_salon_holds_19_overnight() -> None:
+    plans = plan(at(TUESDAY, 21))
+    assert target(plans["salon"], at(TUESDAY, 23) + timedelta(hours=4)) == 19
 
 
 def test_salon_lights_out_with_the_tv_on_is_not_bedtime() -> None:

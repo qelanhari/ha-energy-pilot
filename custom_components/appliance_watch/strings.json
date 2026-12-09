@@ -404,7 +404,7 @@
         "name": "Consigne en absence"
       },
       "salon_floor_c": {
-        "name": "Plancher du salon"
+        "name": "Plancher du salon (longue absence)"
       },
       "bedroom_floor_c": {
         "name": "Plancher des chambres"
@@ -417,6 +417,9 @@
       },
       "salon_wake_c": {
         "name": "Salon au lever (au moins)"
+      },
+      "salon_night_c": {
+        "name": "Salon la nuit"
       }
     },
     "time": {

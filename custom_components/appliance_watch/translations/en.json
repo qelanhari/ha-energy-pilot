@@ -404,7 +404,7 @@
         "name": "Setpoint while away"
       },
       "salon_floor_c": {
-        "name": "Living room floor"
+        "name": "Living room floor (long absence)"
       },
       "bedroom_floor_c": {
         "name": "Bedroom floor"
@@ -417,6 +417,9 @@
       },
       "salon_wake_c": {
         "name": "Living room when up (at least)"
+      },
+      "salon_night_c": {
+        "name": "Living room at night"
       }
     },
     "time": {

@@ -609,11 +609,12 @@ why, and its next steps, next to what the old automations do.
   hour). The salon has reached 20 °C by then and goes on to 22 °C; the
   bedrooms keep 19 °C until the salon starts heating that morning.
 - **Setpoints**: salon 22 °C (20 °C while Chloé and the children are out,
-  19 °C from 22:00, 18 °C once its lights are all out after 20:00 — unless
-  the TV plays), bureau 23 °C only once I am back on a workday (never
+  19 °C from 22:00 and all night — it loses ~0.25 °C/h, so 18 °C saved
+  little and its reheat ran in peak hours, flat out), bureau 23 °C only once I am back on a workday (never
   anticipated, never on a cowork day), the children's rooms 19 °C whenever
   they are home and warm *by* their return, the parents' room 19 °C at night.
   Away over 1 h, the salon holds 19 °C; over 6 h, 18 °C and the bedrooms 16 °C.
+  Its lights all out after 20:00 (TV not playing) is bedtime.
 - **Preheat**: a rise starts early by what the room needs, from the
   temperature it will have drifted to — its learned heating speed (0.7 °C/h
   until learned) — plus a quarter-hour.

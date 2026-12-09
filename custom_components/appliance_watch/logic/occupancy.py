@@ -59,6 +59,9 @@ class HouseSettings:
     bedroom_c: float = 19
     salon_alone_c: float = 20
     salon_evening_c: float = 19
+    # Held all night: the salon loses ~0.25 °C/h, so 18 °C saved little and
+    # its reheat ran after 06:00, in peak hours and flat out (09/12).
+    salon_night_c: float = 19
     absence_c: float = 19
     salon_floor_c: float = 18
     bedroom_floor_c: float = 16
