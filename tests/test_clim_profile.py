@@ -1,4 +1,4 @@
-"""The clim hour by hour: levels from the bins, shape from the hours."""
+"""The clim hour by hour: each hour of the routine, in watts per degree."""
 
 import sys
 from datetime import datetime, timedelta, timezone
@@ -17,9 +17,11 @@ from logic.clim_profile import (  # noqa: E402
     kwh_between,
 )
 from logic.climate_model import (  # noqa: E402
+    COOL,
     HEAT,
     OFF,
     ClimModel,
+    degrees,
     model_as_dict,
     model_from_dict,
 )
@@ -31,25 +33,41 @@ from logic.solar_curve import Sky  # noqa: E402
 TZ = timezone(timedelta(hours=1))
 MONDAY = datetime(2026, 12, 7, tzinfo=TZ)
 SATURDAY = datetime(2026, 12, 12, tzinfo=TZ)
-EVENING_SHAPE = tuple(3.0 if h == 18 else 1.0 for h in range(24))
 
 
-def _feed_hour(model, start, watts, outdoor=4.0, mode=HEAT, step_s=600):
-    at = start
-    for _ in range(3600 // step_s):
-        model.feed(at, outdoor, watts, mode, step_s)
+def routine(hour: int) -> float:
+    """A day of the house: 900 W at night, 500 W by day, 2 kW in the evening."""
+    if 17 <= hour < 22:
+        return 2000.0
+    return 500.0 if 6 <= hour < 17 else 900.0
+
+
+def _learned(days: int = 21, outdoor: float = 4.0, start: datetime = MONDAY - timedelta(days=21),
+             draw=routine, step_s: int = 600) -> ClimModel:
+    """``days`` of the same routine, fed every ``step_s`` as the coordinator does."""
+    model, at = ClimModel(), start
+    for _ in range(days * 24 * 3600 // step_s):
+        model.feed(at, outdoor, draw(at.hour), HEAT, step_s)
         at += timedelta(seconds=step_s)
-
-
-def _learned(days, hour, watts, base_w=1000.0):
-    """Each of ``days``: three day hours at ``base_w``, then ``hour`` at ``watts``."""
-    model = ClimModel()
-    for day in days:
-        for h in (8, 9, 10):
-            _feed_hour(model, day.replace(hour=h), base_w)
-        _feed_hour(model, day.replace(hour=hour), watts)
-        model.feed(day.replace(hour=hour + 1), 4.0, watts, HEAT, 0)
+    model.feed(at, outdoor, draw(at.hour), HEAT, 0)
     return model
+
+
+def _flat(day_w: float, night_w: float) -> ClimProfile:
+    hours = tuple(night_w if h >= 22 or h < 6 else day_w for h in range(24))
+    return ClimProfile({WORKDAY: hours, WEEKEND: hours})
+
+
+def _dark() -> Sky:
+    curve = {MONDAY + timedelta(hours=h): 0.0 for h in range(72)}
+    return Sky(curve=curve, house_w=(0.0,) * 24)
+
+
+def _sky() -> Sky:
+    """No sun on Monday; Tuesday's 10:00-16:00 covers the house."""
+    curve = {MONDAY + timedelta(hours=h): (2000.0 if 34 <= h < 40 else 0.0)
+             for h in range(72)}
+    return Sky(curve=curve, house_w=(0.0,) * 24)
 
 
 # ---------------------------------------------------------------- the profile
@@ -59,125 +77,199 @@ def test_a_constant_is_its_own_draw():
     assert draw_w(500.0, MONDAY) == 500.0
 
 
-def test_the_night_level_holds_at_night():
-    profile = ClimProfile(day_w=400.0, night_w=900.0)
-    assert profile.w(MONDAY.replace(hour=23)) == 900.0
-
-
-def test_the_day_level_holds_by_day():
-    profile = ClimProfile(day_w=400.0, night_w=900.0)
-    assert profile.w(MONDAY.replace(hour=12)) == 400.0
-
-
-def test_the_shape_scales_its_hour():
-    profile = ClimProfile(400.0, 900.0, {WORKDAY: EVENING_SHAPE})
-    assert profile.w(MONDAY.replace(hour=18)) == pytest.approx(1200.0)
-
-
-def test_a_weekend_does_not_take_the_workday_shape():
-    profile = ClimProfile(400.0, 900.0, {WORKDAY: EVENING_SHAPE})
-    assert profile.w(SATURDAY.replace(hour=18)) == pytest.approx(400.0)
+def test_an_hour_reads_its_day_type():
+    profile = ClimProfile({WORKDAY: (100.0,) * 24, WEEKEND: (300.0,) * 24})
+    assert profile.w(SATURDAY.replace(hour=9)) == 300.0
 
 
 def test_saturday_is_a_weekend():
     assert day_type(SATURDAY) == WEEKEND
 
 
+def test_the_floor_holds_the_hour_under_way():
+    profile = ClimProfile({WORKDAY: (100.0,) * 24, WEEKEND: (100.0,) * 24},
+                          MONDAY.replace(hour=18), 1500.0)
+    assert profile.w(MONDAY.replace(hour=18, minute=40)) == 1500.0
+
+
+def test_the_floor_does_not_reach_the_next_hour():
+    profile = ClimProfile({WORKDAY: (100.0,) * 24, WEEKEND: (100.0,) * 24},
+                          MONDAY.replace(hour=18), 1500.0)
+    assert profile.w(MONDAY.replace(hour=19)) == 100.0
+
+
 def test_the_draw_is_integrated_by_the_hour():
-    profile = ClimProfile(400.0, 900.0, {WORKDAY: EVENING_SHAPE})
-    start = MONDAY.replace(hour=17, minute=30)
-    assert kwh_between(profile, start, MONDAY.replace(hour=19)) == pytest.approx(0.2 + 1.2)
+    profile = _flat(400.0, 900.0)
+    start = MONDAY.replace(hour=21, minute=30)
+    assert kwh_between(profile, start, MONDAY.replace(hour=23)) == pytest.approx(0.2 + 0.9)
 
 
-def test_the_hours_of_a_day_type_are_shown():
-    profile = ClimProfile(400.0, 900.0, {WORKDAY: EVENING_SHAPE})
-    assert profile.hours(WORKDAY)[18] == pytest.approx(1200.0)
+# ------------------------------------------------------------ the gap
+
+def test_heating_works_against_the_gap_to_20():
+    assert degrees(HEAT, 4.0) == 16.0
 
 
-# ------------------------------------------------------------ learning a shape
+def test_cooling_works_against_the_gap_to_22():
+    assert degrees(COOL, 32.0) == 10.0
 
 
-def test_an_evening_that_draws_more_is_shaped_above_one():
-    model = _learned([MONDAY + timedelta(days=d) for d in range(3)], 18, 2500.0)
-    assert model.shape_of(WORKDAY)[18] > 1.5
+def test_a_mild_hour_counts_three_degrees():
+    assert degrees(HEAT, 19.0) == 3.0
 
 
-def test_a_shape_hour_seen_twice_is_not_trusted():
-    model = _learned([MONDAY + timedelta(days=d) for d in range(2)], 18, 2500.0)
-    assert model.shape_of(WORKDAY)[18] == 1.0
+# ------------------------------------------------------------ learning a routine
 
 
-def test_workdays_do_not_shape_the_weekend():
-    model = _learned([MONDAY + timedelta(days=d) for d in range(3)], 18, 2500.0)
-    assert model.shape_of(WEEKEND)[18] == 1.0
+def test_three_weeks_of_a_routine_give_back_its_evening():
+    model = _learned()
+    assert model.hour_w(HEAT, WORKDAY, 18) == pytest.approx(2000.0)
 
 
-def test_a_ratio_is_capped():
-    model = _learned([MONDAY + timedelta(days=d) for d in range(3)], 18, 50000.0)
-    assert model.shape_of(WORKDAY)[18] <= 4.0
+@pytest.mark.parametrize("planned_at", [6, 10, 16, 21, 23])
+def test_the_peak_need_is_right_whatever_the_hour_it_is_planned(planned_at):
+    # Fable's review of 0.21.0: a shape learned against a trailing level
+    # planned 26 kWh at 23:00 for a true 15.5.
+    model = _learned()
+    now = MONDAY.replace(hour=planned_at)
+    profile = model.profile(now, 4.0, HEAT, routine(planned_at))
+    need = peak_need_kwh(_dark(), (MONDAY + timedelta(days=1)).date(), profile)
+    assert need == pytest.approx(11 * 0.5 + 5 * 2.0, rel=0.15)
 
 
-def test_no_shape_against_a_level_too_small_to_divide_by():
-    model = _learned([MONDAY + timedelta(days=d) for d in range(3)], 18, 40.0, base_w=10.0)
-    assert model.shape == {}
+def test_the_recent_draw_is_not_counted_twice():
+    model = _learned()
+    profile = model.profile(MONDAY.replace(hour=18), 4.0, HEAT, 2000.0)
+    assert profile.w(MONDAY.replace(hour=18)) == pytest.approx(2000.0)
 
 
-def test_the_shape_survives_a_restart():
-    model = _learned([MONDAY + timedelta(days=d) for d in range(3)], 18, 2500.0)
-    assert model_from_dict(model_as_dict(model)).shape_of(WORKDAY) == model.shape_of(WORKDAY)
+def test_a_milder_day_scales_the_routine():
+    now = MONDAY.replace(hour=18)
+    assert _learned().profile(now, 12.0, HEAT, None).w(now) == pytest.approx(1000.0)
 
 
-def test_a_store_without_shape_still_reads():
+def test_no_extrapolation_beyond_half_the_gap_seen():
+    now = MONDAY.replace(hour=18)
+    assert _learned().profile(now, 19.0, HEAT, None).w(now) == pytest.approx(1000.0)
+
+
+def test_today_s_cold_shifts_the_other_hours_too():
+    now = MONDAY.replace(hour=14)
+    assert _learned().profile(now, 0.0, HEAT, None).w(MONDAY.replace(hour=18)) == \
+        pytest.approx(2000.0 * 20 / 16)
+
+
+def diurnal(hour: int) -> float:
+    """2 °C at night, 7 °C in the shoulders, 12 °C from 11:00 to 18:00."""
+    if 11 <= hour < 18:
+        return 12.0
+    return 7.0 if 6 <= hour < 11 or 18 <= hour < 22 else 2.0
+
+
+def _diurnal_model(draw) -> ClimModel:
+    model, at = ClimModel(), MONDAY - timedelta(days=21)
+    for _ in range(21 * 24 * 6):
+        model.feed(at, diurnal(at.hour), draw(at.hour), HEAT, 600)
+        at += timedelta(seconds=600)
+    model.feed(at, diurnal(at.hour), draw(at.hour), HEAT, 0)
+    return model
+
+
+def _by_the_cold(hour: int) -> float:
+    """A routine whose draw follows the gap to 20 °C."""
+    return routine(hour) / 16 * (20.0 - diurnal(hour))
+
+
+@pytest.mark.parametrize("draw", [routine, _by_the_cold], ids=["fixed", "by_the_cold"])
+@pytest.mark.parametrize("planned_at", [3, 6, 14, 16, 23])
+def test_a_day_colder_at_night_is_planned_alike_at_any_hour(planned_at, draw):
+    # Fable's review of 0.21.1: every hour at the outdoor of the moment
+    # planned +46 % at night and −32 % in the afternoon.
+    model = _diurnal_model(draw)
+    profile = model.profile(MONDAY.replace(hour=planned_at), diurnal(planned_at), HEAT, None)
+    truth = sum(draw(h) for h in range(6, 22)) / 1000
+    need = peak_need_kwh(_dark(), (MONDAY + timedelta(days=1)).date(), profile)
+    assert need == pytest.approx(truth, rel=0.15)
+
+
+def test_a_corrupt_gap_in_the_store_is_dropped():
+    model = model_from_dict({"heure|heat|semaine|18": [100.0, 5, 0.0]})
+    assert model.hours == {}
+
+
+def test_two_days_are_not_a_routine():
+    assert _learned(days=2).hour_w(HEAT, WORKDAY, 18) is None
+
+
+def test_workdays_do_not_teach_the_weekend():
+    model = _learned(days=5, start=MONDAY)
+    assert model.hour_w(HEAT, WEEKEND, 18) is None
+
+
+def test_an_unlearned_hour_reads_its_bin():
+    model = _learned(days=5, start=MONDAY)
+    profile = model.profile(MONDAY + timedelta(days=5), 4.0, HEAT, None)
+    assert profile.w(SATURDAY.replace(hour=18)) == pytest.approx(
+        model.expected_w(4.0, HEAT, night=False))
+
+
+def test_the_routine_survives_a_restart():
+    model = _learned()
+    again = model_from_dict(model_as_dict(model))
+    assert again.hour_w(HEAT, WORKDAY, 18) == model.hour_w(HEAT, WORKDAY, 18)
+
+
+def test_an_hour_key_is_not_a_bin():
+    assert all(key.startswith(("heat", "cool"))
+               for key in model_from_dict(model_as_dict(_learned())).bins)
+
+
+def test_a_0_21_0_shape_in_the_store_is_dropped():
+    model = model_from_dict({"heat|2|jour": [800.0, 5], "forme|semaine|18": [2.0, 4]})
+    assert (len(model.bins), model.hours) == (1, {})
+
+
+def test_a_store_without_hours_still_reads():
     model = model_from_dict({"heat|2|jour": [800.0, 5]})
     assert model.expected_w(4.0, HEAT, night=False) == pytest.approx(800.0)
-
-
-def test_a_shape_key_is_not_a_bin():
-    model = _learned([MONDAY + timedelta(days=d) for d in range(3)], 18, 2500.0)
-    assert all(not key.startswith("forme") for key in model_from_dict(model_as_dict(model)).bins)
 
 
 # ---------------------------------------------------------- the model's profile
 
 
-def test_no_day_level_no_profile():
-    assert ClimModel().profile(4.0, HEAT, None) is None
+def test_nothing_known_no_profile():
+    assert ClimModel().profile(MONDAY, 4.0, HEAT, None) is None
 
 
-def test_the_recent_draw_stands_in_for_an_unlearned_day():
-    assert ClimModel().profile(4.0, HEAT, 700.0).day_w == pytest.approx(700.0)
+def test_the_recent_draw_stands_in_for_an_unlearned_model():
+    assert ClimModel().profile(MONDAY, 4.0, HEAT, 700.0).w(MONDAY.replace(hour=20)) == 700.0
 
 
-def test_an_unknown_night_borrows_the_day():
-    assert ClimModel().profile(4.0, HEAT, 700.0).night_w == pytest.approx(700.0)
+def test_an_unread_outdoor_plans_a_usual_day():
+    assert _learned().profile(MONDAY, None, HEAT, 700.0).w(MONDAY.replace(hour=18)) == \
+        pytest.approx(2000.0)
+
+
+def test_an_unread_outdoor_and_nothing_learned_falls_back_on_the_recent_draw():
+    assert ClimModel().profile(MONDAY, None, HEAT, 700.0).w(MONDAY.replace(hour=18)) == 700.0
 
 
 def test_off_is_a_profile_of_nothing():
-    assert ClimModel().profile(4.0, OFF, 700.0).w(MONDAY.replace(hour=12)) == 0.0
+    assert ClimModel().profile(MONDAY, 4.0, OFF, 700.0).w(MONDAY.replace(hour=12)) == 0.0
+
+
+def test_an_unknown_mode_is_unknown():
+    assert _learned().profile(MONDAY, 4.0, None, 700.0) is None
 
 
 # ---------------------------------------------------------- where it is used
 
 
-def _sky(pv_w=0.0):
-    """No sun on Monday; Tuesday's 10:00-16:00 covers the house."""
-    curve = {MONDAY + timedelta(hours=h): (2000.0 if 34 <= h < 40 else pv_w)
-             for h in range(48)}
-    return Sky(curve=curve, house_w=(200.0,) * 24)
-
-
-def test_the_peak_need_follows_the_shape():
-    flat = peak_need_kwh(_sky(), MONDAY.date(), ClimProfile(400.0, 900.0))
-    shaped = peak_need_kwh(_sky(), MONDAY.date(),
-                           ClimProfile(400.0, 900.0, {WORKDAY: EVENING_SHAPE}))
-    assert shaped - flat == pytest.approx(0.8)
-
-
-def test_the_night_need_follows_the_shape():
-    profile = ClimProfile(400.0, 900.0, {WORKDAY: EVENING_SHAPE})
+def test_the_night_need_follows_the_profile():
+    profile = _learned().profile(MONDAY.replace(hour=17), 4.0, HEAT, None)
     need = night_need(MONDAY.replace(hour=17), _sky(), profile)
-    assert need.clim_kwh == pytest.approx(night_need(MONDAY.replace(hour=17), _sky(),
-                                                     ClimProfile(400.0, 900.0)).clim_kwh + 0.8)
+    # 17:00-22:00 at 2 kW, then 22:00-06:00 at 900 W, then 06:00-10:00 at 500 W.
+    assert need.clim_kwh == pytest.approx(5 * 2.0 + 8 * 0.9 + 4 * 0.5)
 
 
 def _ctx(clim):
@@ -190,13 +282,12 @@ def test_an_unknown_clim_does_not_last_the_peak():
                           _ctx(None), 2000.0) is False
 
 
-def test_an_evening_clim_can_empty_the_battery():
-    evening = ClimProfile(400.0, 900.0, {WORKDAY: tuple(20.0 if 17 <= h < 22 else 1.0
-                                                         for h in range(24))})
+def test_the_learned_evening_empties_the_battery():
+    profile = _learned().profile(MONDAY.replace(hour=14), 4.0, HEAT, None)
     assert lasts_the_peak(_sky(), MONDAY.replace(hour=14), timedelta(hours=1),
-                          _ctx(evening), 2000.0) is False
+                          _ctx(profile), 2000.0) is False
 
 
-def test_the_same_battery_lasts_a_flat_clim():
+def test_a_flat_clim_of_the_same_day_level_lasts():
     assert lasts_the_peak(_sky(), MONDAY.replace(hour=14), timedelta(hours=1),
-                          _ctx(ClimProfile(400.0, 900.0)), 2000.0) is True
+                          _ctx(_flat(500.0, 900.0)), 2000.0) is True

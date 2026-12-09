@@ -143,3 +143,40 @@ def test_what_is_learned_survives_a_restart():
 
 def test_an_unreadable_store_is_a_blank_zone():
     assert thermal_from_dict({"libre": "bad"}).free_samples == 0
+
+
+# ------------------------------------------------------ what the review asked
+
+
+def test_an_idle_zone_is_not_heating():
+    # ha-atlantic: hvac_action idle when the zone's vent is closed.
+    assert kind_of(ZoneReading(True, 22.0, 18.0, conditioning=False), HEAT) is None
+
+
+def test_a_lost_reading_teaches_nothing():
+    zone = ZoneThermal()
+    _run(zone, 50, on=False, temp0=18.0, rate_c_h=-0.3)
+    zone.feed(START + timedelta(minutes=55), ZoneReading(None, None, None), 5.0, 0.0, HEAT, 300)
+    assert zone.free_samples == 0
+
+
+def test_a_thermostat_read_to_a_tenth_still_gives_its_speed():
+    zone, at, exact = ZoneThermal(), START, 15.0
+    for _ in range(24):
+        at += timedelta(seconds=STEP_S)
+        exact += 1.5 * STEP_S / 3600
+        zone.feed(at, ZoneReading(True, 30.0, round(exact, 1)), 5.0, 0.0, HEAT, STEP_S)
+    assert zone.rate_c_h(HEAT) == pytest.approx(1.5, abs=0.2)
+
+
+def test_a_quick_recovery_counts():
+    zone = ZoneThermal()
+    for n in range(3):
+        start = START + timedelta(hours=n)
+        # 18 → 19 °C in under 15 min: at its setpoint less the margin, the window closes.
+        _run(zone, 15, on=True, temp0=18.0, setpoint=19.5, rate_c_h=4.2, start=start)
+    assert zone.rate_c_h(HEAT) is not None
+
+
+def test_a_store_with_an_empty_speed_is_a_blank_zone():
+    assert thermal_from_dict({"vitesse": {"heat": []}}).rates == {}

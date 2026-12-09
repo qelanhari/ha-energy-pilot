@@ -185,6 +185,11 @@ async def test_a_room_s_heating_speed_is_learned_on_its_thermostat(hass, eve):
         "zone_control_salon"]["chauffe_c_h"] == pytest.approx(2.0, abs=0.3)
 
 
+async def test_rooms_are_learned_without_a_clim_meter(hass, eve):
+    entry = await setup_entry(hass, DATA | {CONF_CLIM_ZONES: [SALON]})
+    assert entity_id(hass, entry, "batterie_clim_pieces") is not None
+
+
 async def test_no_room_no_room_sensor(hass, eve):
     power(hass, CLIM, 1000)
     entry = await setup_entry(hass, DATA | CLIMATE)

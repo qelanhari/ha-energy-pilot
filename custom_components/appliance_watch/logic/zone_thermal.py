@@ -28,10 +28,10 @@ COOL = "cool"
 FREE = "libre"
 FREE_WINDOW_S: float = 3600.0
 ACTIVE_WINDOW_S: float = 1800.0
-# The shortest window that teaches: most of an hour adrift, 20 min heating
+# The shortest window that teaches: most of an hour adrift, 10 min heating
 # (a room that reaches its setpoint sooner still says how fast it went).
 MIN_FREE_S: float = 2700.0
-MIN_ACTIVE_S: float = 1200.0
+MIN_ACTIVE_S: float = 600.0
 # Below its setpoint by more than this, a zone is heating flat out.
 ACTIVE_MARGIN_C: float = 0.5
 # Each new hour weighs against the older ones: ~2 weeks of hours remembered.
@@ -45,11 +45,13 @@ MAX_RATE_C_H: float = 6.0
 
 @dataclass(frozen=True)
 class ZoneReading:
-    """One zone: switched on (``auto``) or off, its setpoint, its room."""
+    """One zone: switched on (``auto``) or off, its setpoint, its room, and
+    whether it is conditioning now (its ``hvac_action``; None if not said)."""
 
     on: bool | None
     setpoint_c: float | None
     temp_c: float | None
+    conditioning: bool | None = None
 
 
 def kind_of(reading: ZoneReading, mode: str | None) -> str | None:
@@ -58,7 +60,7 @@ def kind_of(reading: ZoneReading, mode: str | None) -> str | None:
         return None
     if not reading.on:
         return FREE
-    if reading.setpoint_c is None:
+    if reading.setpoint_c is None or reading.conditioning is False:
         return None
     if mode == HEAT and reading.temp_c < reading.setpoint_c - ACTIVE_MARGIN_C:
         return HEAT
@@ -109,6 +111,10 @@ class ZoneThermal:
             window.seconds += elapsed_s
             window.outdoor_s += outdoor_c * elapsed_s
             window.pv_s += (pv_w or 0.0) * elapsed_s
+        if window is not None and (reading.on is None or reading.temp_c is None):
+            # A lost reading ends the window untaught: its last temperature is stale.
+            self._window = None
+            return
         kind = kind_of(reading, mode)
         if window is not None and reading.temp_c is not None:
             window.temp_c = reading.temp_c
@@ -151,7 +157,9 @@ class ZoneThermal:
         """(a per hour, b in °C/h per kW of panels); None until learned.
 
         Without enough sunny hours to tell ``b`` apart, ``b`` is 0 and ``a``
-        is fitted alone: the losses are known before the sun is.
+        is fitted alone: the losses are known before the sun is. No intercept:
+        a neighbouring room's heat lands in ``a`` and ``b`` — they describe
+        the room as lived in, not its walls.
         """
         if self.free_samples < MIN_FREE_SAMPLES or self.saa <= 0:
             return None
@@ -191,5 +199,5 @@ def thermal_from_dict(data: dict[str, Any] | None) -> ZoneThermal:
                  for k, v in (data or {}).get("vitesse", {}).items()}
         return ZoneThermal(float(saa), float(sab), float(sbb), float(say), float(sby),
                            int(n), rates)
-    except (TypeError, ValueError, AttributeError):
+    except (TypeError, ValueError, AttributeError, IndexError, KeyError):
         return ZoneThermal()

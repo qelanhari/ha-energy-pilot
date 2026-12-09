@@ -2,26 +2,28 @@
 
 Pure — no `homeassistant` import.
 
-The bins of :mod:`logic.climate_model` give a level: what the clim draws, on
-average, by day or by night at this outdoor temperature. The house does not
-draw it evenly: the salon starts at 07:00, the bedrooms at 17:00, the office
-only on working days. The *shape* is learned on top of the level: for each
-hour of a working day and of a weekend, the ratio of what that hour drew to
-the level it was expected at. A shape hour trusted on few samples reads 1:
-the level alone, as before.
+The house does not draw its clim evenly: the salon starts at 07:00, the
+bedrooms at 17:00, the office only on working days. Each hour of a working
+day and of a weekend is learned on its own (see :mod:`logic.climate_model`),
+as watts per degree of the gap to the outdoors, so that a colder day scales
+the whole day. A profile is that, already worked out for today's outdoor
+temperature: 24 watts per day type, an hour not yet learned standing in from
+the coarser bins, or from what the clim draws lately.
+
+The draw measured lately also floors the hour under way: a model that reads
+less than the meter is wrong now, whatever it learned.
 """
 
 from __future__ import annotations
 
 from collections.abc import Mapping
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from datetime import datetime, timedelta
 
 NIGHT_START_H, NIGHT_END_H = 22, 6
 WORKDAY = "semaine"
 WEEKEND = "weekend"
 DAY_TYPES: tuple[str, ...] = (WORKDAY, WEEKEND)
-FLAT: tuple[float, ...] = (1.0,) * 24
 
 
 def night_hour(hour: int) -> bool:
@@ -36,23 +38,31 @@ def day_type(at: datetime) -> str:
     return WEEKEND if at.weekday() >= 5 else WORKDAY
 
 
+def hour_start(at: datetime) -> datetime:
+    return at.replace(minute=0, second=0, microsecond=0)
+
+
 @dataclass(frozen=True)
 class ClimProfile:
-    """Day and night levels, shaped by the learned hour of each day type."""
+    """24 watts per day type; the hour under way never below ``floor_w``."""
 
-    day_w: float
-    night_w: float
-    shape: Mapping[str, tuple[float, ...]] = field(default_factory=dict)
+    watts: Mapping[str, tuple[float, ...]]
+    floor_at: datetime | None = None   # the hour the floor applies to
+    floor_w: float = 0.0
+
+    @classmethod
+    def flat(cls, watts: float) -> ClimProfile:
+        return cls({kind: (watts,) * 24 for kind in DAY_TYPES})
 
     def w(self, at: datetime) -> float:
-        level = self.night_w if is_night(at) else self.day_w
-        return level * self.shape.get(day_type(at), FLAT)[at.hour]
+        watts = self.watts[day_type(at)][at.hour]
+        if self.floor_at is not None and hour_start(at) == self.floor_at:
+            return max(watts, self.floor_w)
+        return watts
 
     def hours(self, kind: str) -> tuple[float, ...]:
         """The 24 hours of a day of ``kind``, for display."""
-        shape = self.shape.get(kind, FLAT)
-        return tuple((self.night_w if night_hour(h) else self.day_w) * shape[h]
-                     for h in range(24))
+        return self.watts[kind]
 
 
 # A constant (the old single figure, or 0 without a clim) or a profile.
@@ -68,7 +78,7 @@ def kwh_between(clim: ClimDraw, start: datetime, end: datetime) -> float:
     """The draw integrated over [start, end), hour by hour."""
     total, at = 0.0, start
     while at < end:
-        stop = min(at.replace(minute=0, second=0, microsecond=0) + timedelta(hours=1), end)
+        stop = min(hour_start(at) + timedelta(hours=1), end)
         total += draw_w(clim, at) * (stop - at).total_seconds() / 3600
         at = stop
     return total / 1000
