@@ -634,7 +634,9 @@ is: shops, sport, health, school, food… are errands (the house stays warm
 nearby); a hotel is a stay; a bare address is « elsewhere ».
 
 **Activities** (Options → activity calendars: events with an address, e.g.
-sport and family): each address is geocoded once. Someone located within
+sport and family): an event named like a known zone is there (all the
+zone's words in its title, its weekday if it has one: « Ping Pong Malo » on a
+Wednesday → « Ping-pong mercredi »); otherwise its address is geocoded once. Someone located within
 300 m of an activity while it runs is due home at its end plus the drive
 (Woosmap, once per address; else 50 km/h + 5 min): the return is preheated
 for it.

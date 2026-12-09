@@ -14,6 +14,8 @@ Pure — no `homeassistant` import.
 from __future__ import annotations
 
 import math
+import re
+import unicodedata
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 
@@ -117,3 +119,29 @@ def back_from(activity: Activity, drive: timedelta | None, km: float) -> datetim
     if drive is None:
         drive = timedelta(hours=km / DEFAULT_KMH) + DEFAULT_EXTRA
     return activity.end + drive
+
+
+WEEKDAYS = ("lundi", "mardi", "mercredi", "jeudi", "vendredi", "samedi", "dimanche")
+
+
+def _words(text: str) -> set[str]:
+    plain = unicodedata.normalize("NFKD", text).encode("ascii", "ignore").decode().casefold()
+    return set(re.findall(r"[a-z0-9]+", plain))
+
+
+def zone_of(summary: str, start: datetime,
+            zones: dict[str, tuple[float, float]]) -> tuple[float, float] | None:
+    """A known place named like the event: all of the zone's words in the
+    summary, and its weekday (« Ping-pong mercredi ») the event's day.
+    Known places beat geocoding an event's address."""
+    said = _words(summary)
+    best: tuple[int, tuple[float, float]] | None = None
+    for name, point in zones.items():
+        words = _words(name)
+        days = words & set(WEEKDAYS)
+        if days and WEEKDAYS[start.weekday()] not in days:
+            continue
+        words -= days
+        if words and words <= said and (best is None or len(words) > best[0]):
+            best = (len(words), point)
+    return None if best is None else best[1]

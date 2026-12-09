@@ -74,7 +74,7 @@ from .logic.occupancy import HouseInputs, HouseSettings, Occupancy, Span, cleani
 from .logic.tempo import is_rouge
 from .logic.vacation import Trip, current_or_next, trip_of
 from .logic.whereabouts import FAR, NEAR, Whereabouts, place_kind
-from .logic.places import Activity, Places, Poi, activity_at, back_from, poi_kind
+from .logic.places import Activity, Places, Poi, activity_at, back_from, poi_kind, zone_of
 from .woosmap import geocode, nearest_poi, route_seconds
 from .logic.zone_thermal import HEAT, ZONE_ACTION
 from .readings import Reader, Readings
@@ -373,9 +373,13 @@ class ClimatePlanner:
         self.hass.async_create_background_task(ask(), f"{DOMAIN} lieu")
 
     def _activities(self) -> list[Activity]:
+        zones = {state.name: (state.attributes["latitude"], state.attributes["longitude"])
+                 for state in self.hass.states.async_all("zone")
+                 if state.entity_id != "zone.home" and "latitude" in state.attributes}
         found = []
         for event in self._activity_events:
-            point = self.places.addresses.get(event["location"])
+            point = (zone_of(event["summary"], event["start"], zones)
+                     or self.places.addresses.get(event["location"]))
             if point is not None:
                 found.append(Activity(event["summary"], event["start"], event["end"], point,
                                       event["location"]))

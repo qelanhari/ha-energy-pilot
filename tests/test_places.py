@@ -3,7 +3,7 @@
 from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
 
-from logic.places import (STAY, Activity, Places, Poi, Stop, activity_at, back_from,
+from logic.places import (STAY, Activity, Places, Poi, Stop, activity_at, back_from, zone_of,
                           poi_kind)
 from logic.whereabouts import ELSEWHERE, ERRAND
 
@@ -82,3 +82,30 @@ def test_back_at_the_end_plus_the_drive() -> None:
 def test_without_a_drive_a_town_pace() -> None:
     """25 km at 50 km/h + 5 min."""
     assert back_from(HAND, None, 25) == at(60 + 35)
+
+
+ZONES = {"Piscine Romy": (43.62, 3.81), "Ping-pong mercredi": (43.6935, 3.8068),
+         "Ping-pong jeudi": (43.6927, 3.8002), "Carrefour": (43.64, 3.83)}
+WEDNESDAY = datetime(2026, 12, 2, 18, 45, tzinfo=TZ)
+THURSDAY = datetime(2026, 11, 26, 17, 30, tzinfo=TZ)
+MONDAY = datetime(2026, 12, 1, 17, 30, tzinfo=TZ)
+
+
+def test_an_event_named_like_a_place_is_there() -> None:
+    assert zone_of("Piscine Romy", THURSDAY, ZONES) == (43.62, 3.81)
+
+
+def test_the_weekday_picks_the_place() -> None:
+    assert zone_of("Ping Pong Malo", WEDNESDAY, ZONES) == (43.6935, 3.8068)
+
+
+def test_on_thursday_the_other_hall() -> None:
+    assert zone_of("Ping Pong Malo", THURSDAY, ZONES) == (43.6927, 3.8002)
+
+
+def test_no_place_for_that_day_is_left_to_the_address() -> None:
+    assert zone_of("Ping Pong Malo", MONDAY, ZONES) is None
+
+
+def test_an_unrelated_event_matches_nothing() -> None:
+    assert zone_of("Hand Q & C", THURSDAY, ZONES) is None
