@@ -165,7 +165,8 @@
           "salon_tv_entity": "TV du salon (en lecture = pas couché)",
           "trip_calendar": "Calendrier des vacances (« Vacances … » sur la journée entière)",
           "salon_windows": "Fenêtres en plus pour le salon (pièce ouverte)",
-          "distance_entities": "Distances à la maison (Proximité, une par personne)"
+          "people_entities": "Personnes localisées (iCloud)",
+          "woosmap_key": "Clé privée Woosmap (temps de trajet)"
         }
       }
     }
@@ -467,6 +468,12 @@
       },
       "trip_far_km": {
         "name": "Loin de la maison au-delà de"
+      },
+      "near_km": {
+        "name": "Proche de la maison en deçà de"
+      },
+      "near_hold_h": {
+        "name": "Maison tenue chaude au plus (proche)"
       }
     },
     "time": {

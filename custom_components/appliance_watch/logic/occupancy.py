@@ -84,6 +84,10 @@ class HouseSettings:
     trip_hold_soc_pct: float = 80
     # Everyone located beyond this (iCloud, Proximity): away as on holiday.
     trip_far_km: float = 100
+    # Someone within this (the shops, the gym): the absence tiers wait, up
+    # to near_hold_h after the house emptied, if the week has the family home.
+    near_km: float = 10
+    near_hold_h: float = 8
     # The cleaner: 1 = Monday … 7 = Sunday, 0 = never.
     cleaning_day: float = 2
     cleaning_start: time = time(9, 0)
@@ -123,6 +127,9 @@ class HouseInputs:
     tv_on: bool = False
     trips: tuple[Span, ...] = ()  # away on holiday, until the return
     arriving: datetime | None = None  # someone located on their way home
+    # Someone located close to home: "course" (a known errand place) or
+    # "ailleurs" (somewhere unknown); None otherwise.
+    near: str | None = None
 
 
 def cleaning_morning(at: datetime, settings: HouseSettings) -> bool:
@@ -244,8 +251,21 @@ class Occupancy:
                     due.append(back)
         return min(due) if due else None
 
+    def near_hold(self, at: datetime) -> bool:
+        """Out nearby: lived in as if home, up to ``near_hold_h``. On an
+        errand (shops, sport…) always; somewhere unknown, only when the week
+        has the family home (not Chloé at work with the children at school)."""
+        inputs = self.inputs
+        if inputs.near is None or inputs.home is not False or inputs.home_since is None:
+            return False
+        if at - inputs.home_since >= timedelta(hours=self.settings.near_hold_h):
+            return False
+        return inputs.near == "course" or self.chloe_home(at) or self.kids_home(at)
+
     def home(self, at: datetime) -> bool:
         if self.inputs.home is False:
+            if self.near_hold(at):
+                return True
             if self._return is None or at < self._return:
                 return False
         elif at <= self.now + timedelta(minutes=15):

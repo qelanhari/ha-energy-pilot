@@ -141,6 +141,10 @@ class VacationSensor(ClimateEntity, BinarySensorEntity):
                 "retour": f"{trip.last_day.isoformat()} {back:%H:%M}" if trip else None,
                 "chauffe_eau_solaire_seul": planner.water_vacation,
                 "loin": planner.far,
+                "proche": planner.near,
+                "localisation": planner.where.band,
+                "plus_proche_km": (round(km, 1) if (km := planner.where.nearest_km(
+                    dt_util.now())) is not None else None),
                 "arrivee_estimee": (f"{arriving:%H:%M}" if (arriving := planner.where.arriving(
                     dt_util.now())) else None)}
 
@@ -222,6 +226,8 @@ def _bounds(name: str) -> tuple[float, float, float, str | None]:
         return 300, 4000, 100, UnitOfPower.WATT
     if name.endswith("_pct"):
         return 50, 100, 1, "%"
+    if name == "near_km":
+        return 1, 50, 1, "km"
     if name.endswith("_km"):
         return 10, 1000, 10, "km"
     if name.endswith("_day"):

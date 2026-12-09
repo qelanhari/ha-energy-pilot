@@ -19,6 +19,7 @@ every half-hour).
 from __future__ import annotations
 
 import logging
+import math
 from dataclasses import asdict, fields, replace
 from datetime import datetime, time, timedelta
 from typing import Any
@@ -26,6 +27,7 @@ from typing import Any
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
+from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.storage import Store
 from homeassistant.util import dt as dt_util
 
@@ -35,7 +37,8 @@ from .const import (
     CONF_CLIM_MODE,
     CONF_CLIM_POWER,
     CONF_COWORK,
-    CONF_DISTANCES,
+    CONF_PEOPLE,
+    CONF_WOOSMAP_KEY,
     CONF_HOLIDAY_TODAY,
     CONF_HOLIDAY_TOMORROW,
     CONF_KIDS_CALENDARS,
@@ -69,7 +72,8 @@ from .logic.climate_plan import (
 from .logic.occupancy import HouseInputs, HouseSettings, Occupancy, Span, cleaning_morning
 from .logic.tempo import is_rouge
 from .logic.vacation import Trip, current_or_next, trip_of
-from .logic.whereabouts import Whereabouts
+from .logic.whereabouts import FAR, NEAR, Whereabouts, place_kind
+from .woosmap import route_seconds
 from .logic.zone_thermal import HEAT, ZONE_ACTION
 from .readings import Reader, Readings
 
@@ -119,6 +123,8 @@ class ClimatePlanner:
         self.trip_warm = False  # away, the rooms warmed on the sun
         self.where = Whereabouts()
         self.far = False  # everyone located far from home
+        self.near = False  # someone located close to home
+        self._routes: set[str] = set()  # route requests under way
 
     # ------------------------------------------------------------ settings
 
@@ -181,12 +187,15 @@ class ClimatePlanner:
         local = dt_util.as_local(now)
         # Someone home (still packing, or back early) cancels the stay.
         empty = not self._someone_home()
-        self._locate(now)
-        self.far = empty and self.where.far(self.settings.trip_far_km)
+        self._locate(local)
+        band = self.where.locate(local, self.settings.near_km, self.settings.trip_far_km)
+        self.far, self.near = empty and band == FAR, empty and band == NEAR
         start, end = self._away_span(local, self.settings.trip_back)
         # Far by location is a stay for the clim and the battery's day; the
         # water heater and the night keep to the calendar (return unknown).
-        self.away = self.far or (empty and start is not None and start <= local < end)
+        # One of us close during a stay: we are coming back.
+        self.away = self.far or (empty and not self.near and start is not None
+                                 and start <= local < end)
         water_start, water_end = self._away_span(local, WATER_BACK, eve=True)
         self.water_vacation = (empty and water_start is not None
                                and water_start <= local < water_end)
@@ -280,10 +289,12 @@ class ClimatePlanner:
             salon_dark_since=self._salon_dark_since(),
             tv_on=self._read.text(CONF_SALON_TV) == "playing",
             trips=self._trips(local),
-            arriving=None if self._someone_home() else self.where.arriving(local))
+            arriving=None if self._someone_home() else self.where.arriving(local),
+            near=(self.where.nearby(local, self.settings.near_km)
+                  if self.near else None))
 
     def _trips(self, local: datetime) -> tuple[Span, ...]:
-        if self._someone_home():
+        if self._someone_home() or self.near:
             return ()
         start, end = self._away_span(local, self.settings.trip_back)
         trips = () if start is None else (Span(start, end),)
@@ -291,12 +302,47 @@ class ClimatePlanner:
             trips += (Span(local - timedelta(minutes=1), local + OPEN_TRIP),)
         return trips
 
-    def _locate(self, now: datetime) -> None:
-        """Each person's distance to home, as Proximity gives it."""
-        for entity_id in entry_value(self.entry, CONF_DISTANCES, []) or []:
-            state = self._read.state_of(entity_id)
-            self.where.feed(entity_id, _km(state), dt_util.as_local(
-                state.last_changed) if state is not None else now)
+    def _locate(self, local: datetime) -> None:
+        """Each person: distance to home, freshness, the place they are in;
+        a route time asked when someone heads home or leaves a place."""
+        home = (self.hass.config.latitude, self.hass.config.longitude)
+        for person in entry_value(self.entry, CONF_PEOPLE, []) or []:
+            state = self._read.state_of(person)
+            at, km = _located(state, home)
+            zone = state.state if state is not None else None
+            icon = self._zone_icon(zone)
+            self.where.feed(person, km, at or local, seen=_seen(state), zone=zone,
+                            kind=place_kind(zone, icon))
+            if km is not None and self.where.wants_route(person, local):
+                self._ask_route(person, state, home, local)
+
+    def _zone_icon(self, zone: str | None) -> str | None:
+        if zone in (None, "home", "not_home"):
+            return None
+        for state in self.hass.states.async_all("zone"):
+            if state.name == zone:
+                return state.attributes.get("icon")
+        return None
+
+    def _ask_route(self, person: str, state: Any, home: tuple[float, float],
+                   local: datetime) -> None:
+        key = entry_value(self.entry, CONF_WOOSMAP_KEY)
+        if not key or person in self._routes:
+            return
+        self.where.route_asked(person, local)
+        origin = (state.attributes["latitude"], state.attributes["longitude"])
+        self._routes.add(person)
+
+        async def ask() -> None:
+            try:
+                seconds = await route_seconds(async_get_clientsession(self.hass), key,
+                                              origin, home)
+                if seconds is not None:
+                    self.where.set_route(person, seconds, dt_util.as_local(dt_util.utcnow()))
+            finally:
+                self._routes.discard(person)
+
+        self.hass.async_create_background_task(ask(), f"{DOMAIN} route {person}")
 
     def _someone_home(self) -> bool:
         """Read now; unread is not home: the calendar decides."""
@@ -421,13 +467,30 @@ def settings_from_dict(data: dict[str, Any] | None) -> HouseSettings:
     return replace(settings, **changes)
 
 
-def _km(state: Any) -> float | None:
-    """A Proximity distance in km; unread or unknown is None."""
+
+def _located(state: Any, home: tuple[float, float]) -> tuple[datetime | None, float | None]:
+    """When and how far from home a person was located; None if unread."""
+    if state is None or state.state in ("unknown", "unavailable"):
+        return None, None
+    at = dt_util.as_local(state.last_updated)  # a move updates the coordinates only
+    if state.state == "home":
+        return at, 0.0
+    lat, lon = state.attributes.get("latitude"), state.attributes.get("longitude")
+    if lat is None or lon is None:
+        return None, None
+    return at, distance_km((float(lat), float(lon)), home)
+
+
+def _seen(state: Any) -> datetime | None:
+    """Last reading, even unchanged (a phone still at the shops is fresh)."""
     if state is None:
         return None
-    try:
-        value = float(state.state)
-    except ValueError:
-        return None
-    unit = state.attributes.get("unit_of_measurement")
-    return value / 1000 if unit == "m" else value * 1.609344 if unit == "mi" else value
+    return dt_util.as_local(getattr(state, "last_reported", None) or state.last_updated)
+
+
+def distance_km(a: tuple[float, float], b: tuple[float, float]) -> float:
+    """Great-circle distance."""
+    lat1, lon1, lat2, lon2 = map(math.radians, (*a, *b))
+    h = (math.sin((lat2 - lat1) / 2) ** 2
+         + math.cos(lat1) * math.cos(lat2) * math.sin((lon2 - lon1) / 2) ** 2)
+    return 2 * 6371.0 * math.asin(math.sqrt(h))

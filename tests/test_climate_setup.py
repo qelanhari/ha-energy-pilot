@@ -6,6 +6,7 @@ import pytest
 
 pytest.importorskip("pytest_homeassistant")
 
+from homeassistant.util import dt as dt_util
 from homeassistant.core import ServiceCall, ServiceResponse, SupportsResponse
 from test_router_setup import run
 from test_setup import DATA, entity_id, setup_entry
@@ -13,7 +14,8 @@ from test_setup import DATA, entity_id, setup_entry
 from custom_components.appliance_watch.const import (
     CONF_CHLOE_WORK,
     CONF_CLIM_MODE,
-    CONF_DISTANCES,
+    CONF_PEOPLE,
+    CONF_WOOSMAP_KEY,
     CONF_SALON_WINDOWS,
     CONF_PRESENCE,
     CONF_TRIP_CALENDAR,
@@ -214,29 +216,67 @@ async def test_driving_survives_a_reload(hass, tuesday_noon):
     assert hass.data[DOMAIN][entry.entry_id].driver.driving is True
 
 
-DIST_Q, DIST_C = "sensor.maison_tankou_distance", "sensor.maison_chloe_distance"
+Q, C = "person.tankou", "person.chloe"
+FAR_AWAY = {"latitude": 45.76, "longitude": 4.84}  # ~250 km off the test home
+
+
+def place(hass, person: str, zone: str, **where) -> None:
+    hass.states.async_set(person, zone, where)
+
+
+async def located(hass, freezer, people: dict, **extra):
+    await hass.config.async_set_time_zone("Europe/Paris")
+    house(hass)
+    hass.states.async_set(PRESENCE, "off")
+    for person, (zone, where) in people.items():
+        place(hass, person, zone, **where)
+    calendar(hass, [])
+    entry = await setup_entry(hass, {**PLANNED, CONF_PEOPLE: [Q, C], **extra})
+    await run(hass, freezer, 2)
+    return hass.data[DOMAIN][entry.entry_id].planner
+
+
+def near(hass) -> dict:
+    lat, lon = hass.config.latitude, hass.config.longitude
+    return {"latitude": lat + 0.03, "longitude": lon}  # ~3 km
 
 
 async def test_everyone_far_puts_the_house_on_holiday(hass, tuesday_noon):
-    await hass.config.async_set_time_zone("Europe/Paris")
-    house(hass)
-    hass.states.async_set(PRESENCE, "off")
-    for d in (DIST_Q, DIST_C):
-        hass.states.async_set(d, "320000", {"unit_of_measurement": "m"})
-    calendar(hass, [])
-    entry = await setup_entry(hass, {**PLANNED, CONF_DISTANCES: [DIST_Q, DIST_C]})
-    await run(hass, tuesday_noon, 2)
-    planner = hass.data[DOMAIN][entry.entry_id].planner
+    planner = await located(hass, tuesday_noon, {Q: ("not_home", FAR_AWAY),
+                                                 C: ("not_home", FAR_AWAY)})
     assert (planner.far, planner.away, planner.water_vacation) == (True, True, False)
 
 
-async def test_one_of_us_at_the_shops_is_no_holiday(hass, tuesday_noon):
-    await hass.config.async_set_time_zone("Europe/Paris")
-    house(hass)
-    hass.states.async_set(PRESENCE, "off")
-    hass.states.async_set(DIST_Q, "320000", {"unit_of_measurement": "m"})
-    hass.states.async_set(DIST_C, "3000", {"unit_of_measurement": "m"})
-    calendar(hass, [])
-    entry = await setup_entry(hass, {**PLANNED, CONF_DISTANCES: [DIST_Q, DIST_C]})
+async def test_one_of_us_at_the_shops_is_near(hass, tuesday_noon):
+    hass.states.async_set("zone.carrefour", "0", {"friendly_name": "Carrefour",
+                                                  "icon": "mdi:cart"})
+    planner = await located(hass, tuesday_noon, {Q: ("not_home", FAR_AWAY),
+                                                 C: ("Carrefour", near(hass))})
+    assert (planner.near, planner.far, planner.occupancy.inputs.near) == (True, False, "course")
+
+
+async def test_one_unread_is_never_far(hass, tuesday_noon):
+    planner = await located(hass, tuesday_noon, {Q: ("not_home", FAR_AWAY),
+                                                 C: ("unavailable", {})})
+    assert planner.far is False
+
+
+async def test_close_during_a_stay_means_coming_back(hass, tuesday_noon):
+    planner = await located(hass, tuesday_noon, {Q: ("not_home", near(hass)),
+                                                 C: ("not_home", FAR_AWAY)})
+    await planner.async_set_vacation_mode("on")
+    planner._observe_house(dt_util.utcnow())
+    assert planner.away is False
+
+
+async def test_leaving_a_place_asks_woosmap(hass, tuesday_noon, aioclient_mock):
+    aioclient_mock.get("https://api.woosmap.com/distance/route/json", json={
+        "status": "OK", "routes": [{"legs": [{"duration": {"value": 1500}}]}]})
+    hass.states.async_set("zone.parents_chloe", "0", {"friendly_name": "Parents Chloé",
+                                                      "icon": "mdi:home-heart"})
+    planner = await located(hass, tuesday_noon,
+                            {Q: ("not_home", FAR_AWAY), C: ("Parents Chloé", near(hass))},
+                            **{CONF_WOOSMAP_KEY: "secret"})
+    hass.states.async_set(C, "not_home", near(hass))
     await run(hass, tuesday_noon, 2)
-    assert hass.data[DOMAIN][entry.entry_id].planner.far is False
+    assert planner.where.arriving(dt_util.now()) is not None

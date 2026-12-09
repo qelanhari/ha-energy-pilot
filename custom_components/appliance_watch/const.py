@@ -152,7 +152,8 @@ CONF_SALON_LIGHTS: Final = "salon_lights"
 CONF_SALON_TV: Final = "salon_tv_entity"
 CONF_TRIP_CALENDAR: Final = "trip_calendar"
 CONF_SALON_WINDOWS: Final = "salon_windows"
-CONF_DISTANCES: Final = "distance_entities"
+CONF_PEOPLE: Final = "people_entities"
+CONF_WOOSMAP_KEY: Final = "woosmap_key"
 
 # Detection knobs surfaced in the Options flow. Their defaults live in the
 # logic dataclasses; see README.md for the traces they were measured from.

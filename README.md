@@ -611,15 +611,27 @@ salon's lights and TV; extra windows for the salon (open plan). Without the
 salon's zone it is off. « Plan clim » shows each room's setpoint now, why,
 and its next steps.
 
-**Where we are** (0.26, Options → distances to home, one Proximity sensor
-per person, fed by iCloud): everyone beyond « Loin de la maison » (100 km)
-with the house empty is a stay away for the clim and the battery's day, as a
-« Vacances » event would be — the water heater and the night keep to the
-calendar, the return being unknown. Someone getting closer (2 km at least
-between two fixes ≤ 90 min apart, the latest under 2 h old) is due home at
-that pace, clamped to 20–110 km/h: that time is the return, the preheat and
-the end of the stay are timed on it. A few km away (shopping) changes
-nothing: the absence rules apply.
+**Where we are** (0.27, Options → located people `person.*` (iCloud) and a
+Woosmap private key). Each person's distance to home, freshness (2 h) and the
+HA zone they are in. The house's band, with margins against GPS noise:
+
+- **Close** (closest within « Proche » 10 km, left beyond 12): the absence
+  tiers wait, up to 8 h after the house emptied — always on an errand (a
+  zone whose icon is not a briefcase/laptop or home-heart: shops, sport,
+  school run), somewhere unknown only when the week has the family home.
+  At work or with family the tiers apply. Close during a « Vacances » stay:
+  we are coming back, the stay ends for the clim and the battery.
+- **Far** (everyone read and beyond 100 km, left under 90): a stay for the
+  clim and the battery's day, kept through silence up to 24 h. The water
+  heater and the night keep to the calendar.
+- **Unknown** (nobody fresh): today's presence rules.
+
+**Arrival**: leaving a place or heading home (two fixes ≥ 2 km closer in
+90 min) asks Woosmap for the driving time with traffic, at most every 10 min
+per person (key in the `X-Api-Key` header); without a key or an answer, the
+pace between fixes (20–110 km/h). Released on turning back 2 km, 30 min past
+the arrival, or 2 h without news. The arrival is the return: preheat and the
+stay's end are timed on it.
 
 **Driving** (0.25, « Pilotage clim », off by default): each minute, a zone
 whose setpoint differs from the plan is written — setpoint then mode, every

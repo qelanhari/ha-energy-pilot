@@ -165,7 +165,8 @@
           "salon_tv_entity": "Living room TV (playing = not in bed)",
           "trip_calendar": "Holiday calendar (all-day « Vacances … » events)",
           "salon_windows": "Extra windows for the living room (open plan)",
-          "distance_entities": "Distances to home (Proximity, one per person)"
+          "people_entities": "Located people (iCloud)",
+          "woosmap_key": "Woosmap private key (travel time)"
         }
       }
     }
@@ -467,6 +468,12 @@
       },
       "trip_far_km": {
         "name": "Far from home beyond"
+      },
+      "near_km": {
+        "name": "Close to home within"
+      },
+      "near_hold_h": {
+        "name": "House kept warm at most (close)"
       }
     },
     "time": {
