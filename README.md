@@ -617,14 +617,20 @@ why, and its next steps, next to what the old automations do.
   work + commute, between 17:00 and 18:30), me away on a cowork day. An empty
   house stays empty until someone is due back.
 - **Up**: 1 h 30 before Chloé's work, 07:30 at the latest (the children's
-  hour). The salon has reached 20 °C by then and goes on to 22 °C; the
-  bedrooms keep 19 °C until the salon starts heating that morning.
+  hour). The salon has reached 20 °C by then and goes on to 22 °C. The
+  bedrooms' night ends at 06:00 (end of off-peak), or earlier with the salon
+  or the wake: off, they lose 0-0.5 °C by 07:30 (26/11-09/12), and held at
+  19 °C the clim would restart one morning in two at peak price.
 - **Setpoints**: salon 22 °C (20 °C while Chloé and the children are out,
   19 °C from 22:00 and all night — it loses ~0.25 °C/h, so 18 °C saved
   little and its reheat ran in peak hours, flat out), bureau 23 °C only once I am back on a workday (never
   anticipated, never on a cowork day), the children's rooms 19 °C whenever
-  they are home and warm *by* their return, the parents' room 19 °C at night.
+  they are home and warm *by* their return — by day off school (Wednesday,
+  weekend) only while the house's presence is on, whoever minds them —, the
+  parents' room 19 °C at night (and by day on weekends, house lived in).
   Away over 1 h, the salon holds 19 °C; over 6 h, 18 °C and the bedrooms 16 °C.
+  In 8 absences of 2-10 h (26/11-09/12) the salon never went below 20 °C (sun,
+  south-facing): the 19 °C floor costs nothing and only guards a cold spell.
   Its lights all out after 20:00 (TV not playing) is bedtime.
 - **Preheat**: a rise starts early by what the room needs, from the
   temperature it will have drifted to — its learned heating speed (0.7 °C/h

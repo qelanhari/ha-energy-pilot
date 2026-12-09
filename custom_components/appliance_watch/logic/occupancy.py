@@ -47,6 +47,10 @@ class HouseSettings:
     work_end: time = time(18, 0)
     school_leave: time = time(8, 30)
     bedrooms_evening: time = time(17, 0)
+    # The bedrooms' night ends here (end of off-peak), or as the salon starts
+    # if sooner: off, they lose 0-0.5 °C by 07:30 (26/11-09/12), held at 19 °C
+    # the clim would restart one morning in two, at peak price, for 0.3 °C.
+    bedrooms_morning: time = time(6, 0)
     kids_back_early: time = time(17, 0)
     kids_back_late: time = time(18, 30)
     salon_evening: time = time(22, 0)

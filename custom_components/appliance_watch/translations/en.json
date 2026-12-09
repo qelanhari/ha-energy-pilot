@@ -500,6 +500,9 @@
       },
       "cleaning_end": {
         "name": "Cleaning ends"
+      },
+      "bedrooms_morning": {
+        "name": "Bedrooms night ends"
       }
     }
   },

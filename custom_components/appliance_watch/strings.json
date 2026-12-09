@@ -500,6 +500,9 @@
       },
       "cleaning_end": {
         "name": "Fin du ménage"
+      },
+      "bedrooms_morning": {
+        "name": "Fin de la nuit des chambres"
       }
     }
   },

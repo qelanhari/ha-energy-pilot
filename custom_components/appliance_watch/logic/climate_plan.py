@@ -181,12 +181,16 @@ def bedroom_want(at: datetime, occ: Occupancy, kids: bool,
         return Want(settings.bedroom_c, "nuit")
     if occ.workday(day):
         return Want(settings.bedroom_floor_c, "journée")
+    if not occ.home(at):
+        return Want(settings.bedroom_floor_c, "maison vide")
     return Want(settings.bedroom_c, "week-end")
 
 
 def morning_end(day: date, occ: Occupancy, morning: dict[date, datetime] | None) -> datetime:
-    """When the bedrooms' night ends: as the salon starts, else at the wake."""
-    return (morning or {}).get(day) or occ.wake(day)
+    """When the bedrooms' night ends: at ``bedrooms_morning`` (06:00), or as
+    the salon starts or the house wakes, if sooner."""
+    cut = datetime.combine(day, occ.settings.bedrooms_morning, tzinfo=occ.now.tzinfo)
+    return min(cut, (morning or {}).get(day) or occ.wake(day), occ.wake(day))
 
 
 def _night(at: datetime, occ: Occupancy, morning: dict[date, datetime] | None) -> bool:
@@ -202,8 +206,13 @@ def _kids_room(at: datetime, occ: Occupancy, morning: dict[date, datetime] | Non
         return Want(settings.bedroom_floor_c, "enfants dehors")
     if occ.school_day(day) and morning_end(day, occ, morning) <= at < occ.kids_back(day):
         return Want(settings.bedroom_floor_c, "école")
-    return Want(settings.bedroom_c,
-                "nuit" if _night(at, occ, morning) else "enfants à la maison")
+    if _night(at, occ, morning):
+        return Want(settings.bedroom_c, "nuit")
+    # By day, off school: warm only while the house is lived in (someone
+    # minding them on a Wednesday counts through the house's presence).
+    if not occ.home(at):
+        return Want(settings.bedroom_floor_c, "maison vide")
+    return Want(settings.bedroom_c, "enfants à la maison")
 
 
 def want(role: str, at: datetime, occ: Occupancy, energy: Energy,

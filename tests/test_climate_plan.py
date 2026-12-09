@@ -135,12 +135,18 @@ def test_salon_needs_only_20_by_the_wake() -> None:
             target(plans["salon"], at(TUESDAY, 6, 30))) == (19, 22)
 
 
-def test_bedrooms_stay_warm_until_the_salon_starts() -> None:
+def test_bedrooms_night_ends_at_06_even_if_the_salon_starts_later() -> None:
+    """Off, they lose 0-0.5 °C by 07:30: not worth a restart at peak price."""
     plans = plan(at(TUESDAY, 1), chloe_work=(work(TUESDAY, (10, 30), (18, 0)),))
-    salon_on = next(step.start for step in plans["salon"].steps
-                    if step.start.hour >= 5 and (step.want.target_c or 0) > 19)
-    assert (target(plans["parents"], salon_on - timedelta(minutes=15)),
-            target(plans["parents"], salon_on)) == (19, 16)
+    assert (target(plans["parents"], at(TUESDAY, 5, 45)),
+            target(plans["parents"], at(TUESDAY, 6))) == (19, 16)
+
+
+def test_bedrooms_night_ends_with_an_earlier_wake() -> None:
+    """Chloé at 06:00: up at 04:30, the bedrooms' night ends then."""
+    plans = plan(at(TUESDAY, 1), chloe_work=(work(TUESDAY, (6, 0), (14, 0)),))
+    assert (target(plans["parents"], at(TUESDAY, 4, 15)),
+            target(plans["parents"], at(TUESDAY, 4, 30))) == (19, 16)
 
 
 # -------------------------------------------------------------------- bureau
@@ -215,7 +221,13 @@ def test_short_absence_changes_nothing() -> None:
 def test_absence_of_three_hours_lowers_the_salon_only() -> None:
     now = at(WEDNESDAY, 14)
     plans = plan(now, home=False, home_since=now - timedelta(hours=3), me_home=False)
-    assert (target(plans["salon"], now), target(plans["malo"], now)) == (19, 19)
+    # A Wednesday with the house empty: the bedrooms wait for the evening.
+    assert (target(plans["salon"], now), target(plans["malo"], now)) == (19, 16)
+
+
+def test_wednesday_someone_home_keeps_the_kids_rooms_warm() -> None:
+    plans = plan(at(WEDNESDAY, 14), home=True, me_home=False)
+    assert target(plans["malo"], at(WEDNESDAY, 14)) == 19
 
 
 def test_long_absence_keeps_floors() -> None:
