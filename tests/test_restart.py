@@ -6,7 +6,11 @@ Overkiz or the forecast load after us, and checks nothing is done on it.
 
 from datetime import timedelta
 
-from homeassistant.util import dt as dt_util
+import pytest
+
+pytest.importorskip("pytest_homeassistant")
+
+from homeassistant.util import dt as dt_util  # noqa: E402
 
 from custom_components.appliance_watch.const import DOMAIN
 from test_battery_setup import (DRIVEN, SETPOINT, battery_of, battery_ok, ess_as_found,
