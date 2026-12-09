@@ -204,19 +204,19 @@ def test_with_no_hour_carrying_the_heater_the_start_is_where_the_sky_nets_most(t
 
 def test_a_steady_sun_about_to_carry_the_heater_is_waited_for(cold, thr):
     # 11:00, 400 W now; from 12:00 the curve nets 900 W until the evening.
-    coming = sky(400.0, h12=900.0, h13=900.0, h14=900.0, h15=900.0, h16=900.0)
+    coming = sky(400.0, h12=1000.0, h13=1000.0, h14=1000.0, h15=1000.0, h16=1000.0)
     decision = decide(cold, thr, WAIT, heat(sun_steady=True), coming)
     # As late as it still ends half an hour before 17:00.
     assert not decision.signal_switch_on and "soleil seul attendu vers 13:00" in decision.reason
 
 
 def test_a_sun_not_yet_watched_after_a_restart_is_waited_for_too(cold, thr):
-    coming = sky(400.0, h12=900.0, h13=900.0, h14=900.0, h15=900.0, h16=900.0)
+    coming = sky(400.0, h12=1000.0, h13=1000.0, h14=1000.0, h15=1000.0, h16=1000.0)
     assert not decide(cold, thr, WAIT, heat(sun_steady=False), coming).signal_switch_on
 
 
 def test_a_full_battery_has_nothing_to_store_while_waiting(cold, thr):
-    coming = sky(400.0, h12=900.0, h13=900.0, h14=900.0, h15=900.0, h16=900.0)
+    coming = sky(400.0, h12=1000.0, h13=1000.0, h14=1000.0, h15=1000.0, h16=1000.0)
     assert decide(cold, thr, WAIT, heat(sun_steady=True, full=True), coming).signal_switch_on
 
 
@@ -232,7 +232,7 @@ def test_a_sun_coming_too_late_to_finish_is_not_waited_for(cold, thr):
 
 
 def test_the_wait_ends_when_the_forecast_degrades(cold, thr):
-    coming = sky(400.0, h12=900.0, h13=900.0, h14=900.0, h15=900.0, h16=900.0)
+    coming = sky(400.0, h12=1000.0, h13=1000.0, h14=1000.0, h15=1000.0, h16=1000.0)
     # Half the forecast: 900 W of net becomes 200 W, no hour carries the heater.
     degraded = heat(sun_steady=True, sun_ratio=0.5, usable_kwh=6.0)
     assert decide(cold, thr, WAIT, degraded, coming).signal_switch_on
@@ -506,7 +506,7 @@ def test_a_top_up_waits_for_its_window_like_any_start(nearly, thr):
 def test_a_winter_day_starts_at_the_first_window_the_sun_carries(cold, thr):
     """9 Dec 2026: the sun could not fill the battery; planned 14:45, it ended
     on the battery. The first window the sun carries alone is taken."""
-    coming = sky(400.0, h12=900.0, h13=900.0, h14=900.0, h15=900.0, h16=900.0)
+    coming = sky(400.0, h12=1000.0, h13=1000.0, h14=1000.0, h15=1000.0, h16=1000.0)
     winter = heat(sun_steady=True, usable_kwh=3.0, capacity_kwh=12.9)
     decision = decide(cold, thr, WAIT, winter, coming)
     assert not decision.signal_switch_on and "soleil seul attendu vers 12:00" in decision.reason
@@ -519,7 +519,7 @@ def test_a_winter_day_starts_now_when_the_sun_carries_now(due, thr):
 
 
 def test_a_battery_the_sun_will_fill_still_stores_first(cold, thr):
-    coming = sky(400.0, h12=900.0, h13=900.0, h14=900.0, h15=900.0, h16=900.0)
+    coming = sky(400.0, h12=1000.0, h13=1000.0, h14=1000.0, h15=1000.0, h16=1000.0)
     nearly = heat(sun_steady=True, usable_kwh=12.0, capacity_kwh=12.9)
     decision = decide(cold, thr, WAIT, nearly, coming)
     assert "soleil seul attendu vers 13:00" in decision.reason
@@ -534,3 +534,17 @@ def test_fills_today_counts_only_the_hours_in_surplus():
     assert (fills_today(deficit_evening, at(10), heat(usable_kwh=0.0, capacity_kwh=3.0), 0.5),
             fills_today(deficit_evening, at(10), heat(usable_kwh=0.0, capacity_kwh=4.0), 0.5)) \
         == (True, False)
+
+
+def test_a_window_checked_against_the_signal_is_not_waited_for_with_margin(cold, thr):
+    """900 W carries 650 W, not 650 W + 20 %: no sure window, no wait."""
+    thin = sky(400.0, h12=900.0, h13=900.0, h14=900.0, h15=900.0, h16=900.0)
+    assert decide(replace(cold, now=at(12)), thr, SUN, heat(sun_steady=True), thin) is SUN
+
+
+def test_a_boost_cycle_is_planned_on_the_boosts_draw(thr):
+    """1 kW for a boost: 1 100 W hours carry the signal, not the boost + 20 %."""
+    mild = sky(1100.0)
+    signal = planned_start(mild, at(10), timedelta(hours=1), at(17), thr, margin=1.2)
+    boost = planned_start(mild, at(10), timedelta(hours=1), at(17), thr, draw_w=1000.0, margin=1.2)
+    assert (signal[1], boost[1]) == (True, False)

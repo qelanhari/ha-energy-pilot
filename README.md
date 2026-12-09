@@ -437,7 +437,12 @@ The evening's hot water comes before the night's reserve.
    when it will not — a winter day, where a late start ends on the battery as
    the sun fades (9 Dec 2026: planned 14:45, started 14:01 after a restart,
    battery at 49 % by 16:00; from 12:30 the sun carried it alone). If the
-   curve shows no such window, the start that nets the most. This holds for the brain's
+   curve shows no such window, the start that nets the most. A window is
+   waited for only if every hour nets the cycle's **real** draw (1 kW for a
+   boost cycle, the signal's 650 W otherwise) + 20 % (9 Dec: a boost cycle
+   had been planned on 650 W hours). With no such window, a measured surplus
+   starts at once if the curve carries the cycle from now; one the curve does
+   not follow (6 Dec, 11:18) still waits for the best window. This holds for the brain's
    own start on a measured surplus too: on 6 Dec 2026 it closed the contactor
    at 11:18 on a surplus that had just crossed 850 W. A full battery (at its
    ceiling) has nothing to store and is not made to wait; a lagging sky is

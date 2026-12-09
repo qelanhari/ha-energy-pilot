@@ -227,13 +227,16 @@ def sun_alone_start(sky: Sky, now: datetime, run: timedelta, deadline: datetime,
 
 
 def _carries(sky: Sky, start: datetime, run: timedelta,
-             thr: water_load.Thresholds, scale: float) -> bool:
-    """Every hour of the run nets the heater's draw; the first, its start margin."""
-    if _net_w(sky, start, scale) < thr.heater_nominal_w + thr.surplus_safety_margin_w:
+             thr: water_load.Thresholds, scale: float, draw_w: float | None = None,
+             margin: float = 1.0) -> bool:
+    """Every hour of the run nets the cycle's draw (the signal's unless
+    given) times ``margin``; the first, its start margin too."""
+    need_w = (draw_w or thr.heater_nominal_w) * margin
+    if _net_w(sky, start, scale) < need_w + thr.surplus_safety_margin_w:
         return False
     at = start + timedelta(hours=1)
     while at < start + run:
-        if _net_w(sky, at, scale) < thr.heater_nominal_w:
+        if _net_w(sky, at, scale) < need_w:
             return False
         at += timedelta(hours=1)
     return True
@@ -247,6 +250,11 @@ def _tracking(ctx: DayHeat) -> bool:
     """The sky is not known to lag its forecast: the curve may be waited for."""
     return ctx.sun_ratio is None or ctx.sun_ratio >= STEADY_MIN_RATIO
 
+
+# A window is waited for only if every hour nets the cycle's real draw by
+# this much more: a wait bets on the forecast (9 Dec 2026: a boost cycle,
+# 1 kW, was planned on hours checked against the signal's 650 W).
+WAIT_MARGIN: float = 1.2
 
 # The day's sun is counted until this hour.
 SUN_END = time(19)
@@ -269,7 +277,8 @@ def fills_today(sky: Sky, now: datetime, ctx: DayHeat, heat_kwh: float,
 
 
 def planned_start(sky: Sky, now: datetime, run: timedelta, deadline: datetime,
-                  thr: water_load.Thresholds, scale: float = 1.0, *, earliest: bool = False
+                  thr: water_load.Thresholds, scale: float = 1.0, *, earliest: bool = False,
+                  draw_w: float | None = None, margin: float = 1.0
                   ) -> tuple[datetime, bool] | None:
     """When to start, and whether the sun alone carries the run from there.
 
@@ -287,25 +296,32 @@ def planned_start(sky: Sky, now: datetime, run: timedelta, deadline: datetime,
             (at - datetime.min.replace(tzinfo=at.tzinfo)) // PLAN_STEP + 1) * PLAN_STEP
     if not starts:
         return None
-    alone = [at for at in starts if _carries(sky, at, run, thr, scale)]
+    alone = [at for at in starts if _carries(sky, at, run, thr, scale, draw_w, margin)]
     if alone:
         return (alone[0] if earliest else alone[-1]), True
     return max(starts, key=lambda at: (round(net_kwh(sky, at, at + run, scale), 2), at)), False
 
 
 def _too_early(i: water_load.Inputs, thr: water_load.Thresholds, ctx: DayHeat,
-               sky: Sky | None, run: timedelta) -> water_load.Decision | None:
+               sky: Sky | None, run: timedelta,
+               draw_w: float | None = None, *, sun_now: bool = False
+               ) -> water_load.Decision | None:
     """A wait while a better window is coming; None when now is the time."""
     if ctx.full or sky is None or not _tracking(ctx):
         return None
     scale = _scale(ctx)
-    heat = (thr.heater_nominal_w / 1000) * run.total_seconds() / 3600
+    heat = ((draw_w or thr.heater_nominal_w) / 1000) * run.total_seconds() / 3600
     earliest = fills_today(sky, i.now, ctx, heat, scale) is False
     plan = planned_start(sky, i.now, run, _deadline(i.now, ctx.deadline), thr, scale,
-                         earliest=earliest)
+                         earliest=earliest, draw_w=draw_w, margin=WAIT_MARGIN)
     if plan is None or plan[0] - i.now <= PLAN_SLACK:
         return None
     best, alone = plan
+    # The sun covers the heat now and the curve carries the cycle from here:
+    # wait only for a window it surely carries. A surplus the curve does not
+    # follow is a glimmer (6 Dec 2026, 11:18): the best window is waited for.
+    if sun_now and not alone and _carries(sky, i.now, run, thr, _scale(ctx), draw_w):
+        return None
     what = "soleil seul attendu" if alone else "meilleur du soleil attendu"
     return _wait(f"{what} vers {best:%H:%M} — la batterie stocke")
 
@@ -391,7 +407,7 @@ def _sun_start(i: water_load.Inputs, thr: water_load.Thresholds,
     need = need_kwh(i.tank_middle_c, thr.target_top_c)
     # Planned on the whole cycle, not on the hold: it ends on the sun too.
     whole = run if short or need is None else run_time(need, thr)
-    early = _too_early(i, thr, ctx, sky, whole)
+    early = _too_early(i, thr, ctx, sky, whole, BOOST_DRAW_W if short else None, sun_now=True)
     if early is not None:
         return early
     return _short(i, run, "surplus mesuré") if short else brain
@@ -411,7 +427,7 @@ def _assisted_start(i: water_load.Inputs, thr: water_load.Thresholds,
     if reserve_w > 0:
         return _wait("une machine doit encore chauffer — pas d'appoint batterie")
     short, run = lever
-    early = _too_early(i, thr, ctx, sky, run)
+    early = _too_early(i, thr, ctx, sky, run, BOOST_DRAW_W if short else None)
     if early is not None:
         return early
     if short:
