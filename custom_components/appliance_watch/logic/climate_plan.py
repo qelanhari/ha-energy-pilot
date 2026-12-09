@@ -45,6 +45,9 @@ class Want:
     reason: str
     # Only if I am there (the bureau, projected).
     conditional: bool = False
+    # What the room must have reached when this starts, if less than the
+    # target: the salon at 20 °C when the house gets up, 22 °C after.
+    ready_c: float | None = None
 
 
 @dataclass(frozen=True)
@@ -121,8 +124,10 @@ def salon_want(at: datetime, occ: Occupancy, energy: Energy) -> Want:
     wake = occ.wake(day)
     if 4 <= at.hour < 6 and rouge_on(day, energy, occ.now):
         return Want(settings.salon_c, "préchauffe en HC (jour rouge)")
-    if clock < wake:
+    if at < wake:
         return Want(settings.salon_floor_c, "nuit")
+    if at - wake < STEP:
+        return Want(settings.salon_c, f"lever {wake:%H:%M}", ready_c=settings.salon_wake_c)
     if at >= occ.salon_bedtime(day):
         return Want(settings.salon_floor_c, "coucher")
     if clock >= settings.salon_evening:
@@ -146,39 +151,50 @@ def bureau_want(at: datetime, occ: Occupancy) -> Want:
                 conditional=projected)
 
 
-def bedroom_want(at: datetime, occ: Occupancy, kids: bool) -> Want:
+def bedroom_want(at: datetime, occ: Occupancy, kids: bool,
+                 morning: dict[date, datetime] | None = None) -> Want:
     settings = occ.settings
     if occ.absence(at, STEP) >= timedelta(hours=settings.long_absence_h):
         return Want(settings.bedroom_floor_c, "absence longue")
-    day, clock = at.date(), at.time()
+    day = at.date()
     if kids:
-        return _kids_room(at, occ)
-    if clock >= settings.bedrooms_evening or clock < settings.bedrooms_morning:
+        return _kids_room(at, occ, morning)
+    if _night(at, occ, morning):
         return Want(settings.bedroom_c, "nuit")
     if occ.workday(day):
         return Want(settings.bedroom_floor_c, "journée")
     return Want(settings.bedroom_c, "week-end")
 
 
-def _kids_room(at: datetime, occ: Occupancy) -> Want:
-    """Off from the morning on a school day until they are back (old 06:00
-    automation), and while their calendar has them out; 19 °C otherwise."""
+def morning_end(day: date, occ: Occupancy, morning: dict[date, datetime] | None) -> datetime:
+    """When the bedrooms' night ends: as the salon starts, else at the wake."""
+    return (morning or {}).get(day) or occ.wake(day)
+
+
+def _night(at: datetime, occ: Occupancy, morning: dict[date, datetime] | None) -> bool:
+    return (at.time() >= occ.settings.bedrooms_evening
+            or at < morning_end(at.date(), occ, morning))
+
+
+def _kids_room(at: datetime, occ: Occupancy, morning: dict[date, datetime] | None) -> Want:
+    """Off from the morning on a school day until they are back, and while
+    their calendar has them out; 19 °C otherwise."""
     settings, day = occ.settings, at.date()
     if any(span.covers(at) for span in occ.inputs.kids_away):
         return Want(settings.bedroom_floor_c, "enfants dehors")
-    morning = datetime.combine(day, settings.bedrooms_morning, tzinfo=at.tzinfo)
-    if occ.school_day(day) and morning <= at < occ.kids_back(day):
+    if occ.school_day(day) and morning_end(day, occ, morning) <= at < occ.kids_back(day):
         return Want(settings.bedroom_floor_c, "école")
-    night = at.time() >= settings.bedrooms_evening or at.time() < settings.bedrooms_morning
-    return Want(settings.bedroom_c, "nuit" if night else "enfants à la maison")
+    return Want(settings.bedroom_c,
+                "nuit" if _night(at, occ, morning) else "enfants à la maison")
 
 
-def want(role: str, at: datetime, occ: Occupancy, energy: Energy) -> Want:
+def want(role: str, at: datetime, occ: Occupancy, energy: Energy,
+         morning: dict[date, datetime] | None = None) -> Want:
     if role == SALON:
         return salon_want(at, occ, energy)
     if role == BUREAU:
         return bureau_want(at, occ)
-    return bedroom_want(at, occ, kids=role == KIDS)
+    return bedroom_want(at, occ, kids=role == KIDS, morning=morning)
 
 
 # ---------------------------------------------------------------- planning
@@ -216,13 +232,14 @@ def _preheat(slots: list[datetime], wants: list[Want], room: Room,
         before = out[i - 1].target_c
         if rise is None or (before is not None and before >= rise):
             continue
+        ready = min(out[i].ready_c or rise, rise)
         reached = _simulate(room.temp_c, out, room, outdoor_c, i)
         start = i
         for _ in range(2):  # the temperature where the preheat starts, then again
-            lead = (max(rise - reached, 0) / rate) * 3600 + PREHEAT_MARGIN.total_seconds()
+            lead = (max(ready - reached, 0) / rate) * 3600 + PREHEAT_MARGIN.total_seconds()
             start = max(1, i - int(lead // STEP.total_seconds()))
             reached = _simulate(room.temp_c, out, room, outdoor_c, start)
-        if rise - reached <= 0.2:
+        if ready - reached <= 0.2:
             continue
         reason = f"préchauffe pour {slots[i]:%H:%M} ({out[i].reason})"
         for j in range(start, i):
@@ -262,11 +279,29 @@ def plan_house(now: datetime, occ: Occupancy, rooms: Mapping[str, Room],
     """Each zone's steps from ``now`` (the first one in force now)."""
     slots = _slots(now)
     plans: dict[str, ZonePlan] = {}
-    for zone, room in rooms.items():
-        wants = [want(room.role, at, occ, energy) for at in slots]
+    morning: dict[date, datetime] = {}
+    # The salon first: the bedrooms' night ends when it starts in the morning.
+    for zone, room in sorted(rooms.items(), key=lambda item: item[1].role != SALON):
+        wants = [want(room.role, at, occ, energy, morning) for at in slots]
         wants = _cut(slots, wants, room.role, energy, occ.settings, now)
         wants = _preheat(slots, wants, room, energy.outdoor_c)
+        if room.role == SALON:
+            morning = _salon_mornings(slots, wants, occ)
         plans[zone] = _compress(slots, wants, now)
-    return plans
+    return {zone: plans[zone] for zone in rooms}
+
+
+def _salon_mornings(slots: list[datetime], wants: list[Want], occ: Occupancy
+                    ) -> dict[date, datetime]:
+    """Each morning, when the salon starts heating towards the wake."""
+    mornings: dict[date, datetime] = {}
+    floor = occ.settings.salon_floor_c
+    for i in range(1, len(slots)):
+        at, day = slots[i], slots[i].date()
+        if day in mornings or not 5 <= at.hour or at > occ.wake(day):
+            continue
+        if (wants[i].target_c or 0) > floor and (wants[i - 1].target_c or 0) <= floor:
+            mornings[day] = at
+    return mornings
 
 

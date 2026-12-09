@@ -411,14 +411,20 @@
       },
       "rouge_max_cut_c": {
         "name": "Largest cut on a Rouge day"
+      },
+      "chloe_wake_lead_min": {
+        "name": "Chloé up before her work"
+      },
+      "salon_wake_c": {
+        "name": "Living room when up (at least)"
       }
     },
     "time": {
       "wake_weekday": {
-        "name": "Wake-up (workdays)"
+        "name": "Up at the latest (workdays)"
       },
       "wake_weekend": {
-        "name": "Wake-up (weekend)"
+        "name": "Up at the latest (weekend)"
       },
       "work_start": {
         "name": "Work starts"
@@ -428,9 +434,6 @@
       },
       "school_leave": {
         "name": "Leaving for school"
-      },
-      "bedrooms_morning": {
-        "name": "Bedrooms' night ends"
       },
       "bedrooms_evening": {
         "name": "Bedrooms' night starts"

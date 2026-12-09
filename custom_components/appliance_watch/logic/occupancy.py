@@ -30,17 +30,19 @@ SCHOOL_DAYS = frozenset({0, 1, 3, 4})
 class HouseSettings:
     """The household's clock and setpoints, all settable from Home Assistant.
 
-    Defaults are the old automations' (07:00 salon, 08:00 bureau, 17:00
-    bedrooms, 22:00 salon 19 °C, Chloé's salon 30 min before her work ends)
-    and the owner's rules of 09/12 (bureau 23 °C, absence floors).
+    Defaults are the old automations' (08:00 bureau, 17:00 bedrooms, 22:00
+    salon 19 °C, Chloé's salon 30 min before her work ends) and the owner's
+    rules of 09/12: bureau 23 °C, absence floors, and the house up when Chloé
+    is — 1 h 30 before her work, 07:30 at the latest — the salon at 20 °C by
+    then, the bedrooms at 19 °C until the salon starts.
     """
 
-    wake_weekday: time = time(7, 0)
-    wake_weekend: time = time(7, 0)
+    wake_weekday: time = time(7, 30)
+    wake_weekend: time = time(7, 30)
+    chloe_wake_lead_min: float = 90
     work_start: time = time(8, 0)
     work_end: time = time(18, 0)
     school_leave: time = time(8, 30)
-    bedrooms_morning: time = time(6, 0)
     bedrooms_evening: time = time(17, 0)
     kids_back_early: time = time(17, 0)
     kids_back_late: time = time(18, 30)
@@ -52,6 +54,7 @@ class HouseSettings:
     short_absence_h: float = 1
     long_absence_h: float = 6
     salon_c: float = 22
+    salon_wake_c: float = 20
     bureau_c: float = 23
     bedroom_c: float = 19
     salon_alone_c: float = 20
@@ -124,9 +127,15 @@ class Occupancy:
             return self.inputs.holiday_tomorrow is not True
         return True
 
-    def wake(self, day: date) -> time:
-        settings = self.settings
-        return settings.wake_weekday if self.workday(day) else settings.wake_weekend
+    def wake(self, day: date) -> datetime:
+        """When the house gets up: with Chloé, ahead of her work, at the latest
+        at the usual hour."""
+        settings, tz = self.settings, self.now.tzinfo
+        usual = _at(day, settings.wake_weekday if self.workday(day) else settings.wake_weekend, tz)
+        starts = [span.start for span in self.inputs.chloe_work if span.start.date() == day]
+        if not starts:
+            return usual
+        return min(usual, min(starts) - timedelta(minutes=settings.chloe_wake_lead_min))
 
     # -------------------------------------------------------------- people
 

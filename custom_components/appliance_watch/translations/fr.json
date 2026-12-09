@@ -411,14 +411,20 @@
       },
       "rouge_max_cut_c": {
         "name": "Baisse maximale en jour rouge"
+      },
+      "chloe_wake_lead_min": {
+        "name": "Lever de Chloé avant son travail"
+      },
+      "salon_wake_c": {
+        "name": "Salon au lever (au moins)"
       }
     },
     "time": {
       "wake_weekday": {
-        "name": "Réveil (jours ouvrés)"
+        "name": "Lever au plus tard (jours ouvrés)"
       },
       "wake_weekend": {
-        "name": "Réveil (week-end)"
+        "name": "Lever au plus tard (week-end)"
       },
       "work_start": {
         "name": "Début du travail"
@@ -428,9 +434,6 @@
       },
       "school_leave": {
         "name": "Départ à l'école"
-      },
-      "bedrooms_morning": {
-        "name": "Fin de nuit des chambres"
       },
       "bedrooms_evening": {
         "name": "Début de nuit des chambres"

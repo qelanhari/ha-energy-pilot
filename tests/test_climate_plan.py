@@ -102,6 +102,41 @@ def test_holidays_kids_are_home() -> None:
     assert target(plans["malo"], at(TUESDAY, 11)) == 19
 
 
+# ------------------------------------------------------------------- morning
+
+
+def test_up_with_chloe_90_min_before_her_work() -> None:
+    """Chloé at 08:30: up at 07:00, salon at 20 °C by then."""
+    plans = plan(at(TUESDAY, 1), chloe_work=(work(TUESDAY, (8, 30), (16, 0)),))
+    assert reason(plans["salon"], at(TUESDAY, 7)) == "lever 07:00"
+
+
+def test_up_at_0730_otherwise() -> None:
+    plans = plan(at(TUESDAY, 1), chloe_work=(work(TUESDAY, (10, 30), (18, 0)),))
+    assert reason(plans["salon"], at(TUESDAY, 7, 30)) == "lever 07:30"
+
+
+def test_salon_needs_only_20_by_the_wake() -> None:
+    """18 → 20 °C at 1.2 °C/h is 1 h 40 (+15 min): from 05:45 for 07:30,
+    not from 03:45 as 22 °C would need."""
+    room = ROOMS["salon"]
+    ROOMS["salon"] = Room(SALON, temp_c=18.0, rate_c_h=1.2, loss_per_h=0.0001)
+    try:
+        plans = plan(at(TUESDAY, 1), chloe_work=(work(TUESDAY, (10, 30), (18, 0)),))
+    finally:
+        ROOMS["salon"] = room
+    assert (target(plans["salon"], at(TUESDAY, 5, 30)),
+            target(plans["salon"], at(TUESDAY, 5, 45))) == (18, 22)
+
+
+def test_bedrooms_stay_warm_until_the_salon_starts() -> None:
+    plans = plan(at(TUESDAY, 1), chloe_work=(work(TUESDAY, (10, 30), (18, 0)),))
+    salon_on = next(step.start for step in plans["salon"].steps
+                    if step.start.hour >= 5 and (step.want.target_c or 0) > 18)
+    assert (target(plans["parents"], salon_on - timedelta(minutes=15)),
+            target(plans["parents"], salon_on)) == (19, 16)
+
+
 # -------------------------------------------------------------------- bureau
 
 

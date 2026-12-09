@@ -605,6 +605,9 @@ why, and its next steps, next to what the old automations do.
   Mon/Tue/Thu/Fri outside the holidays until they come back with her (end of
   work + commute, between 17:00 and 18:30), me away on a cowork day. An empty
   house stays empty until someone is due back.
+- **Up**: 1 h 30 before Chloé's work, 07:30 at the latest (the children's
+  hour). The salon has reached 20 °C by then and goes on to 22 °C; the
+  bedrooms keep 19 °C until the salon starts heating that morning.
 - **Setpoints**: salon 22 °C (20 °C while Chloé and the children are out,
   19 °C from 22:00, 18 °C once its lights are all out after 20:00 — unless
   the TV plays), bureau 23 °C only once I am back on a workday (never
