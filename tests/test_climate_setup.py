@@ -99,6 +99,7 @@ async def test_a_setting_survives_a_reload(hass, tuesday_noon):
 async def test_a_trip_in_the_calendar_puts_the_house_on_holiday(hass, tuesday_noon):
     await hass.config.async_set_time_zone("Europe/Paris")
     house(hass)
+    hass.states.async_set(PRESENCE, "off")
     calendar(hass, [], (AWAY,))
     entry = await setup_entry(hass, {**PLANNED, CONF_TRIP_CALENDAR: COMMUN})
     await run(hass, tuesday_noon, 1)
@@ -118,6 +119,7 @@ async def test_chloes_days_off_are_not_a_trip(hass, tuesday_noon):
 
 async def test_holiday_mode_by_hand_survives_a_reload(hass, tuesday_noon):
     house(hass)
+    hass.states.async_set(PRESENCE, "off")
     calendar(hass, [])
     entry = await setup_entry(hass, PLANNED)
     await hass.services.async_call(
@@ -128,3 +130,27 @@ async def test_holiday_mode_by_hand_survives_a_reload(hass, tuesday_noon):
     await hass.async_block_till_done()
     await run(hass, tuesday_noon, 1)
     assert hass.data[DOMAIN][entry.entry_id].router.vacation is True
+
+
+async def test_someone_home_cancels_the_trip(hass, tuesday_noon):
+    """Back early, or still packing: the house is lived in."""
+    house(hass)
+    calendar(hass, [], (AWAY,))
+    entry = await setup_entry(hass, {**PLANNED, CONF_TRIP_CALENDAR: COMMUN})
+    await run(hass, tuesday_noon, 1)
+    coordinator = hass.data[DOMAIN][entry.entry_id]
+    assert (coordinator.planner.away, coordinator.router.vacation,
+            coordinator.battery.vacation_night) == (False, False, False)
+
+
+async def test_an_unreadable_calendar_keeps_the_trip(hass, tuesday_noon):
+    house(hass)
+    hass.states.async_set(PRESENCE, "off")
+    calendar(hass, [], (AWAY,))
+    entry = await setup_entry(hass, {**PLANNED, CONF_TRIP_CALENDAR: COMMUN})
+    await run(hass, tuesday_noon, 1)
+    planner = hass.data[DOMAIN][entry.entry_id].planner
+    hass.services.async_remove("calendar", "get_events")
+    planner._events_at = None
+    await run(hass, tuesday_noon, 1)
+    assert planner.away is True

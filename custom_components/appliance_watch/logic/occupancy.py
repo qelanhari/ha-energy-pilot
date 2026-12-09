@@ -75,6 +75,9 @@ class HouseSettings:
     trip_c: float = 12
     trip_sun_c: float = 20
     trip_surplus_w: float = 1000
+    # Once started on the surplus, the clim draws ~3 kW to climb from 12 °C:
+    # the battery covers the climb, down to this, while the sun produces.
+    trip_hold_soc_pct: float = 80
     # The cleaner: 1 = Monday … 7 = Sunday, 0 = never.
     cleaning_day: float = 2
     cleaning_start: time = time(9, 0)

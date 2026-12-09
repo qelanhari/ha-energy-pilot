@@ -18,7 +18,7 @@ BACK = time(18, 0)
 
 @pytest.mark.parametrize("title", [
     "Vacances Saint Sauves D’Auverge", "Vacances Saint Sauves D'Auverge",
-    "vacances à la mer", "VACANCES Bretagne"])
+    "vacances à la mer", "VACANCES Bretagne", "Vacances à Etel"])
 def test_a_trip(title: str) -> None:
     assert is_trip(title)
 
@@ -26,6 +26,7 @@ def test_a_trip(title: str) -> None:
 @pytest.mark.parametrize("title", [
     "Vacances chloé", "Vacances Chloé", "Vacances de Noël", "Vacances de la Toussaint",
     "Vacances de printemps", "Vacances d'hiver", "Vacances d’été", "Vacances scolaires",
+    "Vacances de février", "Vacances de Pâques", "Vacances zone C",
     "Londres", "Pas en vacances", ""])
 def test_not_a_trip(title: str) -> None:
     assert not is_trip(title)

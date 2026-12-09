@@ -117,7 +117,7 @@ from .logic.climate_model import (
     smooth,
 )
 from .logic.day_heat import DayHeat, SunSteadiness
-from .logic.energy_plan import CHARGE_MODES, HOLD, SLOT_MODES, BatteryOrder, PlanInputs, plan
+from .logic.energy_plan import AUTO, CHARGE_MODES, HOLD, SLOT_MODES, BatteryOrder, PlanInputs, plan
 from .logic.history_replay import Replayed
 from .logic.night_need import NightNeed, night_need
 from .logic.tempo import is_rouge
@@ -161,6 +161,9 @@ class BatteryManager:
         # Away on holiday (set by the clim planner): the battery is served
         # before the heater, which runs on what it cannot take.
         self.vacation = False
+        # Away until the eve of the return: no grid charge, no hold — the
+        # empty house buys nothing but its frost guard.
+        self.vacation_night = False
         self.sun = SunWatch()
         self._started = dt_util.now()
         self.steadiness = SunSteadiness()
@@ -420,6 +423,9 @@ class BatteryManager:
         night = draw if known else None
         self.need = night_need(local, sky, night) if sky else None
         if not self.has_battery:
+            return
+        if self.vacation_night:
+            self._publish(BatteryOrder(AUTO, "vacances : ni charge réseau ni tenue"))
             return
         order = plan(PlanInputs(
             now=local, soc_pct=self.soc_pct, healthy=self.healthy,

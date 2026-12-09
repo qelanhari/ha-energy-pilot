@@ -428,6 +428,19 @@ def _cleaning_fill(i: Inputs, mid: float, checkpoint: str) -> Decision | None:
     )
 
 
+def _cleaning_checkpoint(i: Inputs, thr: Thresholds) -> Decision | None:
+    """Away, the cleaner's fill alone: no Rouge eve, no comfort floor."""
+    if i.tank_middle_c is None:
+        return None
+    now_t, tol = i.now.time(), thr.hc_checkpoint_tolerance_min
+    if _near(now_t, thr.hc_main_time, tol):
+        return _cleaning_fill(i, i.tank_middle_c, "01:00")
+    projected = _projected_middle_at_hc_end(i, thr)
+    if _near(now_t, thr.hc_last_chance_time, tol) and projected is not None:
+        return _cleaning_fill(i, projected, "03:30")
+    return None
+
+
 def _room_for_heater(i: Inputs, thr: Thresholds) -> bool:
     """Whether the heater fits under the subscription. Unread: it does."""
     return (i.grid_import_w is None
@@ -654,9 +667,8 @@ def _vacation(i: Inputs, thr: Thresholds) -> Decision:
     """Away: the sun's surplus only, as `solar_only` — save the cleaner's
     morning, filled at night like any other."""
     if i.is_hc and not i.signal_currently_on:
-        cleaning = _hc_start(i, thr)
-        held = cleaning.deferred if cleaning is not None else None
-        if cleaning is not None and "ménage" in cleaning.reason + (held.reason if held else ""):
+        cleaning = _cleaning_checkpoint(i, thr)
+        if cleaning is not None and _room_for_heater(i, thr):
             return cleaning
     d = _decide_impl(replace(i, mode=MODE_SOLAR_ONLY, vacation=False), thr)
     return replace(d, reason=d.reason.replace("manual=solar_only", "vacances · surplus seulement"))

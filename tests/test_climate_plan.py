@@ -16,6 +16,7 @@ from logic.climate_plan import (
     ZonePlan,
     plan_house,
     trajectory_pct,
+    trip_warm,
 )
 from logic.occupancy import (
     HouseInputs,
@@ -288,17 +289,37 @@ def test_away_every_room_holds_the_frost_guard() -> None:
         "salon": 12, "bureau": 12, "parents": 12, "malo": 12}
 
 
-def test_away_a_full_battery_surplus_warms_the_rooms_now() -> None:
-    energy = Energy(outdoor_c=8.0, surplus_w=1500, battery_full=True)
-    plans = plan(at(WEDNESDAY, 13), energy, home=False, trips=(TRIP,))
+def test_away_warm_on_the_sun_now_only() -> None:
+    plans = plan(at(WEDNESDAY, 13), Energy(outdoor_c=8.0, trip_warm=True),
+                 home=False, trips=(TRIP,))
     assert (target(plans["salon"], at(WEDNESDAY, 13)),
             target(plans["salon"], at(WEDNESDAY, 15))) == (20, 12)
 
 
-def test_away_a_surplus_with_the_battery_charging_does_not() -> None:
-    energy = Energy(outdoor_c=8.0, surplus_w=1500, battery_full=False)
-    plans = plan(at(WEDNESDAY, 13), energy, home=False, trips=(TRIP,))
-    assert target(plans["salon"], at(WEDNESDAY, 13)) == 12
+def test_trip_warm_starts_on_a_full_battery_exporting() -> None:
+    energy = Energy(surplus_w=1500, battery_full=True, soc_pct=100, pv_w=2500)
+    assert trip_warm(False, energy, NO_CLEANER)
+
+
+def test_trip_warm_does_not_start_while_the_battery_charges() -> None:
+    energy = Energy(surplus_w=1500, battery_full=False, soc_pct=97, pv_w=2500)
+    assert not trip_warm(False, energy, NO_CLEANER)
+
+
+def test_trip_warm_holds_while_the_battery_covers_the_climb() -> None:
+    """The clim draws 3 kW from 12 °C: importing, battery no longer full."""
+    energy = Energy(surplus_w=-1500, battery_full=False, soc_pct=94, pv_w=1500)
+    assert trip_warm(True, energy, NO_CLEANER)
+
+
+def test_trip_warm_stops_at_the_battery_floor() -> None:
+    energy = Energy(surplus_w=-1500, battery_full=False, soc_pct=79, pv_w=1500)
+    assert not trip_warm(True, energy, NO_CLEANER)
+
+
+def test_trip_warm_stops_when_the_sun_goes() -> None:
+    energy = Energy(surplus_w=-2500, battery_full=False, soc_pct=95, pv_w=300)
+    assert not trip_warm(True, energy, NO_CLEANER)
 
 
 def test_the_last_day_is_warm_by_the_return() -> None:
@@ -346,3 +367,19 @@ def test_cleaner_keeps_a_warmer_salon() -> None:
 def test_cleaner_bureau_projected_still_says_if_i_am_there() -> None:
     plans = plan(at(TUESDAY, 6), settings=CLEANER)
     assert reason(plans["bureau"], at(TUESDAY, 10)) == "ménage · 23 °C si tu es là"
+
+
+def test_trip_warm_stops_when_the_grid_covers_the_clim() -> None:
+    energy = Energy(soc_pct=95, pv_w=1500, grid_import_w=2500)
+    assert not trip_warm(True, energy, NO_CLEANER)
+
+
+def test_trip_warm_survives_a_passing_cloud() -> None:
+    energy = Energy(soc_pct=95, pv_w=700, grid_import_w=0)
+    assert trip_warm(True, energy, NO_CLEANER)
+
+
+def test_away_in_summer_the_house_is_not_cooled() -> None:
+    plans = plan(at(WEDNESDAY, 13), Energy(outdoor_c=30.0, cooling=True, trip_warm=True),
+                 home=False, trips=(TRIP,))
+    assert target(plans["salon"], at(WEDNESDAY, 13)) is None

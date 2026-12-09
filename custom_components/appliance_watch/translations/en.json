@@ -453,6 +453,9 @@
       },
       "cleaning_water_c": {
         "name": "Cleaning: hot water (middle probe)"
+      },
+      "trip_hold_soc_pct": {
+        "name": "Holidays: battery floor while warming on the sun"
       }
     },
     "time": {

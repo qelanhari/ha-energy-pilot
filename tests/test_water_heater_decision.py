@@ -1225,3 +1225,14 @@ class TestHolidays:
         d = decide(self._at(base_inputs, 1, 0, tank_middle_c=52.0, cleaning_floor_c=50.0,
                             forecast_tomorrow_kwh=20.0), thr)
         assert d.signal_switch_on is False
+
+    def test_cleaner_morning_away_on_a_rouge_eve(self, base_inputs, thr):
+        """The Rouge eve's fill is not the holidays': the cleaner's still is."""
+        d = decide(self._at(base_inputs, 1, 0, vacation=True, tank_middle_c=40.0,
+                            cleaning_floor_c=50.0, tempo_next_color="Rouge"), thr)
+        assert d.signal_switch_on and "ménage" in d.reason
+
+    def test_away_no_rouge_eve_fill(self, base_inputs, thr):
+        d = decide(self._at(base_inputs, 1, 0, vacation=True, tank_middle_c=40.0,
+                            tempo_next_color="Rouge"), thr)
+        assert d.signal_switch_on is False

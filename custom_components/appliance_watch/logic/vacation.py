@@ -19,7 +19,10 @@ from datetime import date, datetime, time, timedelta
 
 TRIP_WORD = "vacances"
 # Not a trip: someone is home.
-NOT_TRIPS = ("chlo", "noel", "hiver", "printemps", "ete", "toussaint", "scolaire")
+NOT_TRIPS = ("chlo", "noel", "hiver", "fevrier", "printemps", "paques", "automne",
+             "toussaint", "scolaire", "zone")
+# Whole words only: « Etel » is a trip, « d'été » is not.
+NOT_TRIP_WORDS = ("ete",)
 
 
 def _plain(text: str) -> str:
@@ -33,7 +36,7 @@ def is_trip(summary: str) -> bool:
     if not plain.startswith(TRIP_WORD):
         return False
     words = plain[len(TRIP_WORD):].replace("'", " ").replace("’", " ").split()
-    return not any(word.startswith(skip) for word in words for skip in NOT_TRIPS)
+    return not any(word.startswith(NOT_TRIPS) or word in NOT_TRIP_WORDS for word in words)
 
 
 @dataclass(frozen=True)

@@ -453,6 +453,9 @@
       },
       "cleaning_water_c": {
         "name": "Ménage : eau chaude (sonde milieu)"
+      },
+      "trip_hold_soc_pct": {
+        "name": "Vacances : batterie minimale pendant la chauffe solaire"
       }
     },
     "time": {

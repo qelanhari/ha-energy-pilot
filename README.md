@@ -623,11 +623,16 @@ why, and its next steps, next to what the old automations do.
   off-peak from 04:00. Bedrooms never.
 - **Holidays** (≥ 0.24.0): an all-day event « Vacances … » in the holiday
   calendar (Options), not « Vacances chloé » nor the school holidays, or
-  « Mode vacances » on. Every room holds 12 °C, 20 °C while a full battery
-  exports ≥ 1 000 W; back warm on the last day at 18:00. **Acting now**,
-  unlike the clim: the water heater (in `auto`) runs on the sun's surplus
-  alone until 22:00 the eve of the last day, the battery is served before
-  it, and nothing heats the water on the battery.
+  « Mode vacances » on, and nobody home (presence or mine on cancels it).
+  Every room holds 12 °C (off when cooling). Warmed to 20 °C once a full
+  battery exports ≥ 1 000 W beyond the heater's claim, then held while the
+  battery stays ≥ 80 %, the smoothed sun ≥ 500 W and the grid < 300 W: the
+  climb from 12 °C draws ~3 kW, the battery covers it. Back warm on the last
+  day at 18:00. **Acting now**, unlike the clim: until 22:00 the eve of the
+  last day the water heater (in `auto`) runs on the sun's surplus alone, the
+  battery is served before it, and its night plan neither charges from the
+  grid nor holds. The last stay read is kept (store) while the calendar
+  cannot be read.
 - **Cleaner** (Tuesday 09:00–12:00, holidays included): every room at least
   18 °C by 09:00 (at most 27 °C when cooling); the night before, the tank
   middle is filled to 50 °C at 01:00 / 03:30, sun or not.

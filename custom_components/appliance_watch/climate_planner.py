@@ -54,7 +54,17 @@ from .const import (
     entry_value,
 )
 from .logic.clim_watch import ClimWatch
-from .logic.climate_plan import BUREAU, KIDS, PARENTS, SALON, Energy, Room, ZonePlan, plan_house
+from .logic.climate_plan import (
+    BUREAU,
+    KIDS,
+    PARENTS,
+    SALON,
+    Energy,
+    Room,
+    ZonePlan,
+    plan_house,
+    trip_warm,
+)
 from .logic.occupancy import HouseInputs, HouseSettings, Occupancy, Span, cleaning_morning
 from .logic.tempo import is_rouge
 from .logic.vacation import Trip, current_or_next, trip_of
@@ -65,6 +75,7 @@ _LOGGER = logging.getLogger(__name__)
 
 CALENDAR_EVERY = timedelta(minutes=30)
 CALENDAR_AHEAD = timedelta(hours=48)
+CALENDAR_RETRY = timedelta(minutes=2)
 # The holiday sensor's word for a school day.
 NOT_HOLIDAY = "Pas en vacances"
 COWORK_WORD = "cowork"
@@ -103,6 +114,7 @@ class ClimatePlanner:
         self.trip: Trip | None = None  # the stay under way, else the next one
         self.away = False
         self.water_vacation = False
+        self.trip_warm = False  # away, the rooms warmed on the sun
 
     # ------------------------------------------------------------ settings
 
@@ -125,10 +137,15 @@ class ClimatePlanner:
         self.settings = settings_from_dict(data.get("reglages"))
         if data.get("vacances") in VACATION_MODES:
             self.vacation_mode = data["vacances"]
+        self.trip = _trip_from_dict(data.get("sejour"))
         self.roles = self.zone_roles()
 
     def _as_dict(self) -> dict[str, Any]:
-        return {"reglages": settings_as_dict(self.settings), "vacances": self.vacation_mode}
+        trip = self.trip
+        return {"reglages": settings_as_dict(self.settings), "vacances": self.vacation_mode,
+                "sejour": None if trip is None else {
+                    "du": trip.first_day.isoformat(), "au": trip.last_day.isoformat(),
+                    "nom": trip.name}}
 
     async def async_set_vacation_mode(self, mode: str) -> None:
         self.vacation_mode = mode
@@ -158,10 +175,14 @@ class ClimatePlanner:
 
     def _observe_house(self, now: datetime) -> None:
         local = dt_util.as_local(now)
+        # Someone home (still packing, or back early) cancels the stay.
+        empty = not self._someone_home()
         start, end = self._away_span(local, self.settings.trip_back)
-        self.away = start is not None and start <= local < end
+        self.away = empty and start is not None and start <= local < end
         water_start, water_end = self._away_span(local, WATER_BACK, eve=True)
-        self.water_vacation = water_start is not None and water_start <= local < water_end
+        self.water_vacation = (empty and water_start is not None
+                               and water_start <= local < water_end)
+        self.battery.vacation_night = self.water_vacation
         self.battery.vacation = self.away
         router = self.battery.router
         router.vacation = self.water_vacation
@@ -192,7 +213,10 @@ class ClimatePlanner:
     def _plan(self, now: datetime) -> None:
         local = dt_util.as_local(now)
         self.occupancy = Occupancy(local, self._inputs(local), self.settings)
-        self.plans = plan_house(local, self.occupancy, self._rooms(), self._energy())
+        energy = self._energy()
+        self.trip_warm = self.away and trip_warm(self.trip_warm, energy, self.settings)
+        energy = replace(energy, trip_warm=self.trip_warm)
+        self.plans = plan_house(local, self.occupancy, self._rooms(), energy)
 
     def _rooms(self) -> dict[str, Room]:
         rooms = {}
@@ -209,13 +233,17 @@ class ClimatePlanner:
     def _energy(self) -> Energy:
         router = self.battery.router
         water = router.snapshot.water if router.snapshot else None
+        # What the heater has claimed is not there for the clim.
+        claimed = router.allocation.claimed_by_water_w if router.allocation else 0.0
         return Energy(rouge_today=is_rouge(router.tempo_today()),
                       rouge_tomorrow=is_rouge(router.tempo_tomorrow()),
                       soc_pct=self.battery.soc_pct,
                       outdoor_c=self._read.number(CONF_OUTDOOR_TEMP),
                       cooling=self._read.text(CONF_CLIM_MODE) == "cool",
-                      surplus_w=-water.grid_smooth_w if water else None,
-                      battery_full=self.battery.view.full)
+                      surplus_w=-water.grid_smooth_w - claimed if water else None,
+                      grid_import_w=water.grid_import_w if water else None,
+                      battery_full=self.battery.view.full,
+                      pv_w=router.memory.pv_smooth_w)
 
     def _calling(self) -> bool | None:
         """Some zone conditions its room (ha-atlantic ≥ 1.4.6); None if unread."""
@@ -247,7 +275,11 @@ class ClimatePlanner:
 
     def _trips(self, local: datetime) -> tuple[Span, ...]:
         start, end = self._away_span(local, self.settings.trip_back)
-        return () if start is None else (Span(start, end),)
+        return () if start is None or self._someone_home() else (Span(start, end),)
+
+    def _someone_home(self) -> bool:
+        """Read now; unread is not home: the calendar decides."""
+        return self._read.text(CONF_PRESENCE) == "on" or self._read.text(CONF_ME) in ("home", "on")
 
     def _salon_dark_since(self) -> datetime | None:
         lights = entry_value(self.entry, CONF_SALON_LIGHTS, []) or []
@@ -270,12 +302,20 @@ class ClimatePlanner:
                                                cowork_only=key == CONF_COWORK)
             self._events[key] = tuple(spans)
         if calendar := self._read.entity(CONF_TRIP_CALENDAR):
-            trips = [trip for event in await self._fetch(calendar, start, now + TRIP_AHEAD)
-                     if (trip := _trip(event)) is not None]
-            self.trip = current_or_next(trips, dt_util.as_local(now), self.settings.trip_back)
+            events = await self._fetch(calendar, start, now + TRIP_AHEAD)
+            if events is None:
+                # Unread (an error, a restart): the last stay read holds.
+                self._events_at = now - CALENDAR_EVERY + CALENDAR_RETRY
+                return
+            trips = [trip for event in events if (trip := _trip(event)) is not None]
+            trip = current_or_next(trips, dt_util.as_local(now), self.settings.trip_back)
+            if trip != self.trip:
+                self.trip = trip
+                await self._store.async_save(self._as_dict())
 
     async def _fetch(self, calendar: str, start: datetime, end: datetime
-                     ) -> list[dict[str, Any]]:
+                     ) -> list[dict[str, Any]] | None:
+        """The calendar's events; None when it cannot be read."""
         try:
             response = await self.hass.services.async_call(
                 "calendar", "get_events",
@@ -283,16 +323,17 @@ class ClimatePlanner:
                 blocking=True, return_response=True)
         except HomeAssistantError as err:
             _LOGGER.warning("Calendrier %s illisible : %s", calendar, err)
-            return []
+            return None
         found = response.get(calendar) if isinstance(response, dict) else None
-        events = found.get("events", []) if isinstance(found, dict) else []
-        return [event for event in events if isinstance(event, dict)] \
-            if isinstance(events, list) else []
+        events = found.get("events") if isinstance(found, dict) else None
+        if not isinstance(events, list):
+            return None
+        return [event for event in events if isinstance(event, dict)]
 
     async def _events_of(self, calendar: str, start: datetime, end: datetime, *,
                          cowork_only: bool) -> list[Span]:
         spans = []
-        for event in await self._fetch(calendar, start, end):
+        for event in await self._fetch(calendar, start, end) or []:
             if cowork_only and COWORK_WORD not in str(event.get("summary", "")).casefold():
                 continue
             begin, finish = _when(event.get("start")), _when(event.get("end"))
@@ -311,6 +352,13 @@ def _when(value: Any) -> datetime | None:
             return None
         parsed = datetime.combine(day, time(0), tzinfo=dt_util.get_default_time_zone())
     return dt_util.as_local(parsed)
+
+
+def _trip_from_dict(data: Any) -> Trip | None:
+    if not isinstance(data, dict):
+        return None
+    first, last = dt_util.parse_date(str(data.get("du"))), dt_util.parse_date(str(data.get("au")))
+    return Trip(first, last, str(data.get("nom", ""))) if first and last else None
 
 
 def _trip(event: dict[str, Any]) -> Trip | None:

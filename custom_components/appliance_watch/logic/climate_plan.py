@@ -8,9 +8,11 @@ Built in quarter-hours from :mod:`logic.occupancy`, then two passes:
   there (its learned heating speed, from the temperature it will have
   drifted to by then), plus a quarter-hour: warm *at* 17:00, not after.
   The bureau never anticipates: it starts when I am back.
-* **trip** — away on holiday every room holds the frost guard, more on the
-  surplus of a full battery (now only: a surplus is not planned); the
-  return on the last day is a rise like any other, preheated.
+* **trip** — away on holiday every room holds the frost guard. Warmer on the
+  surplus of a full battery (now only: a surplus is not planned), then held
+  while the battery stays above ``trip_hold_soc_pct`` and the sun produces:
+  the climb from 12 °C draws ~3 kW, more than the surplus that started it.
+  The return on the last day is a rise like any other, preheated.
 * **cleaning** — on the cleaner's morning every room is at least 18 °C,
   preheated for her arrival; with the clim cooling, at most 27 °C.
 * **Rouge** — on a Rouge day's peak hours (06:00–22:00) the salon and the
@@ -36,6 +38,8 @@ PREHEAT_MARGIN = timedelta(minutes=15)
 FALLBACK_RATE_C_H = 0.7
 FALLBACK_LOSS_PER_H = 0.02
 RED_PEAK = (6, 22)
+# Away and warming on the sun: more than this from the grid stops it.
+GRID_GUARD_W = 300
 
 SALON = "salon"
 BUREAU = "bureau"
@@ -82,6 +86,10 @@ class Energy:
     cooling: bool = False  # the master is cooling: summer
     surplus_w: float | None = None  # what goes out to the grid now
     battery_full: bool | None = None
+    pv_w: float | None = None  # smoothed
+    grid_import_w: float | None = None  # the raw meter, battery included
+    # Away: the rooms warmed on the sun (see `trip_warm`).
+    trip_warm: bool = False
 
 
 @dataclass(frozen=True)
@@ -211,11 +219,29 @@ def want(role: str, at: datetime, occ: Occupancy, energy: Energy,
     return cleaning_want(wanted, occ.settings, energy) if occ.cleaning(at) else wanted
 
 
+def trip_warm(was_warm: bool, energy: Energy, settings: HouseSettings) -> bool:
+    """Away: start on a full battery's export; then hold while the battery
+    stays above its floor and the sun still produces — the climb draws more
+    than the export that started it, and the battery covers the difference."""
+    if energy.cooling:
+        return False
+    if not was_warm:
+        return bool(energy.battery_full) and (energy.surplus_w or 0) >= settings.trip_surplus_w
+    if energy.soc_pct is None or energy.pv_w is None:
+        return True  # unread: kept as it is
+    # Half the start's export: a passing cloud does not stop the climb.
+    return (energy.soc_pct >= settings.trip_hold_soc_pct
+            and energy.pv_w >= settings.trip_surplus_w / 2
+            # The battery is not covering (alarm, passthrough): the grid is.
+            and (energy.grid_import_w or 0) < GRID_GUARD_W)
+
+
 def trip_want(at: datetime, occ: Occupancy, energy: Energy) -> Want:
-    """Frost guard; warmer on a full battery's surplus, now only."""
+    """Frost guard; warmer on the sun, now only."""
     settings = occ.settings
-    if (at < occ.now + STEP and energy.battery_full
-            and (energy.surplus_w or 0) >= settings.trip_surplus_w):
+    if energy.cooling:
+        return Want(None, "vacances")  # the empty house is not cooled
+    if at < occ.now + STEP and energy.trip_warm:
         return Want(settings.trip_sun_c, "vacances · surplus solaire")
     return Want(settings.trip_c, "vacances")
 

@@ -173,6 +173,8 @@ def _bounds(name: str) -> tuple[float, float, float, str | None]:
             8, 30, 0.5, UnitOfTemperature.CELSIUS)
     if name.endswith("_w"):
         return 300, 4000, 100, UnitOfPower.WATT
+    if name.endswith("_pct"):
+        return 50, 100, 1, "%"
     if name.endswith("_day"):
         return 0, 7, 1, None
     if name.endswith("_min"):
