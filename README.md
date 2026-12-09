@@ -581,6 +581,13 @@ hour teaches how fast it gets there — only while its `hvac_action` says it is
 conditioning, when the integration gives one. Nothing is driven yet: this is what a
 planner needs to have a room warm *at* the hour it is wanted.
 
+**Taught from history**: the service `appliance_watch.learn_clim_from_history`
+(`days`, 120 by default; `outdoor_entities`, the lowest read taken) replays the
+recorder minute by minute through the same models — rooms, outdoor probes and
+the clim's mode in detail, the clim's draw and the panels as hourly means
+(their detail is purged sooner, their statistics never). What was learned is
+replaced, so it may run again; it answers with what each room learned.
+
 Each change of plan, and each command sent, fires `appliance_watch_batterie`
 (`type`, `raison`, …).
 

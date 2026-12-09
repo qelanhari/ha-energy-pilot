@@ -1,0 +1,14 @@
+learn_clim_from_history:
+  fields:
+    days:
+      default: 120
+      selector:
+        number:
+          min: 1
+          max: 730
+          unit_of_measurement: d
+    outdoor_entities:
+      selector:
+        entity:
+          domain: sensor
+          multiple: true

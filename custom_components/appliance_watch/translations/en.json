@@ -348,5 +348,21 @@
         "name": "Pool manual speed"
       }
     }
+  },
+  "services": {
+    "learn_clim_from_history": {
+      "name": "Learn the clim from history",
+      "description": "Replays the recorder through the clim and room models: rooms and outdoor probes in detail, the clim's draw and the panels as hourly means. Replaces what was learned.",
+      "fields": {
+        "days": {
+          "name": "Days",
+          "description": "How far back to read."
+        },
+        "outdoor_entities": {
+          "name": "Outdoor probes",
+          "description": "The lowest read is taken; default: the configured outdoor probe."
+        }
+      }
+    }
   }
 }

@@ -21,6 +21,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
+from collections.abc import Mapping
 from typing import Any
 
 HEAT = "heat"
@@ -184,6 +185,27 @@ class ZoneThermal:
 
 def _length(window: _Window) -> float:
     return FREE_WINDOW_S if window.kind == FREE else ACTIVE_WINDOW_S
+
+
+ZONE_ON = {"off": False, "auto": True, "heat": True, "cool": True, "heat_cool": True}
+ZONE_ACTION = {"heating": True, "cooling": True, "idle": False, "off": False}
+
+
+def reading_of(state: str | None, attributes: Mapping[str, Any]) -> ZoneReading:
+    """A zone's thermostat state as a reading: on (auto, heat, cool) or off,
+    its setpoint, its room temperature, and whether it conditions now."""
+    if state is None:
+        return ZoneReading(None, None, None)
+    return ZoneReading(ZONE_ON.get(state), _number(attributes.get("temperature")),
+                       _number(attributes.get("current_temperature")),
+                       ZONE_ACTION.get(str(attributes.get("hvac_action"))))
+
+
+def _number(value: Any) -> float | None:
+    try:
+        return float(value) if value is not None else None
+    except (TypeError, ValueError):
+        return None
 
 
 def thermal_as_dict(zone: ZoneThermal) -> dict[str, Any]:

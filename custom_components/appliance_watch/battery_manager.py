@@ -118,9 +118,11 @@ from .logic.climate_model import (
 )
 from .logic.day_heat import DayHeat, SunSteadiness
 from .logic.energy_plan import CHARGE_MODES, HOLD, SLOT_MODES, BatteryOrder, PlanInputs, plan
+from .logic.history_replay import Replayed
 from .logic.night_need import NightNeed, night_need
 from .logic.tempo import is_rouge
-from .logic.zone_thermal import ZoneReading, ZoneThermal, thermal_as_dict, thermal_from_dict
+from .logic.zone_thermal import (ZoneReading, ZoneThermal, reading_of, thermal_as_dict,
+                                 thermal_from_dict)
 from .readings import Reader, Readings
 from .solar_router import SolarRouter
 
@@ -256,6 +258,18 @@ class BatteryManager:
     def _save(self) -> None:
         self._store.async_delay_save(self._as_dict, SAVE_DELAY_S)
 
+    async def async_adopt(self, learned: Replayed) -> None:
+        """What history taught replaces what was learned: the clim's hours and
+        bins (with a meter), and each configured room. A model history taught
+        nothing (no statistics, no rows) never wipes the one learned live.
+        Saved at once."""
+        if learned.clim is not None and self.has_clim and learned.clim.hours:
+            self.clim = learned.clim
+        for entity_id, zone in learned.zones.items():
+            if entity_id in self.zone_ids and (zone.rates or zone.free_samples):
+                self.zones[entity_id] = zone
+        await self.async_flush()
+
     async def async_flush(self) -> None:
         """Written now: a delayed save is only flushed when HA stops, and a
         reload would read back a stale file (07/12: the clim model lost)."""
@@ -380,12 +394,7 @@ class BatteryManager:
         state = self._read.state_of(entity_id)
         if state is None:
             return ZoneReading(None, None, None)
-        on = {"off": False, "auto": True, "heat": True, "cool": True,
-              "heat_cool": True}.get(state.state)
-        action = {"heating": True, "cooling": True, "idle": False,
-                  "off": False}.get(state.attributes.get("hvac_action"))
-        return ZoneReading(on, _float(state.attributes.get("temperature")),
-                           _float(state.attributes.get("current_temperature")), action)
+        return reading_of(state.state, state.attributes)
 
     def _read_battery(self, local: datetime) -> None:
         self.soc_pct = self._read.number(CONF_BATT_SOC)
@@ -569,10 +578,3 @@ class BatteryManager:
         self.hass.bus.async_fire(EVENT_BATTERY, {
             "type": "commande", "service": f"{domain}.{service}", **data, "raison": reason})
         return True
-
-
-def _float(value: Any) -> float | None:
-    try:
-        return float(value) if value is not None else None
-    except (TypeError, ValueError):
-        return None

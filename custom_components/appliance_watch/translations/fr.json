@@ -348,5 +348,21 @@
         "name": "Vitesse manuelle de la piscine"
       }
     }
+  },
+  "services": {
+    "learn_clim_from_history": {
+      "name": "Apprendre la clim depuis l'historique",
+      "description": "Rejoue l'historique du recorder dans les modèles de la clim et des pièces : pièces et sondes extérieures en détail, conso de la clim et panneaux en moyennes horaires. Remplace ce qui a été appris.",
+      "fields": {
+        "days": {
+          "name": "Jours",
+          "description": "Jusqu'où remonter."
+        },
+        "outdoor_entities": {
+          "name": "Sondes extérieures",
+          "description": "La plus basse est retenue ; par défaut, la sonde extérieure configurée."
+        }
+      }
+    }
   }
 }
