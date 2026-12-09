@@ -158,6 +158,9 @@ class BatteryManager:
         self.order: BatteryOrder | None = None
         self.setpoint: Setpoint | None = None
         self.view = BatteryView()
+        # Away on holiday (set by the clim planner): the battery is served
+        # before the heater, which runs on what it cannot take.
+        self.vacation = False
         self.sun = SunWatch()
         self._started = dt_util.now()
         self.steadiness = SunSteadiness()
@@ -356,9 +359,11 @@ class BatteryManager:
                        boost=bool(entry_value(self.entry, CONF_BOOST)))
         self.view = BatteryView(
             ac_w=self.power_w if self.measures_power else None,
-            first=battery_first(local, self.router.tempo_today(), self._is_hc()),
-            # The heater counts on the battery only when it is driven and well.
-            day_heat=heat if self.driving and self.healthy else None,
+            first=(self.vacation
+                   or battery_first(local, self.router.tempo_today(), self._is_hc())),
+            # The heater counts on the battery only when it is driven and well,
+            # and never away: what it stores is for the clim and the return.
+            day_heat=heat if self.driving and self.healthy and not self.vacation else None,
             # Unread, the pump is left to its own rules.
             full=full if self.measures_power and self.soc_pct is not None else None)
         return self.view

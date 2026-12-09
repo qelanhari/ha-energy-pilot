@@ -103,6 +103,11 @@ class Inputs:
     hc_deferred: "Decision | None" = None
     # ROUTEUR: a night cycle someone else cut inside its 2 h hold, to restart.
     hc_rearm: "Decision | None" = None
+    # ROUTEUR: away on holiday — the sun's surplus only, battery first.
+    vacation: bool = False
+    # ROUTEUR: the cleaner comes this morning: the tank middle she needs by
+    # then, filled at the night checkpoints. None: not her morning.
+    cleaning_floor_c: float | None = None
 
 
 @dataclass(frozen=True)
@@ -410,6 +415,19 @@ def _rouge_eve_fill(i: Inputs, thr: Thresholds, mid: float,
     )
 
 
+def _cleaning_fill(i: Inputs, mid: float, checkpoint: str) -> Decision | None:
+    """The cleaner's morning: hot water by her arrival, sun or not — the
+    forecast's sun comes after she starts. Holidays included."""
+    floor = i.cleaning_floor_c
+    if floor is None or mid >= floor:
+        return None
+    return Decision(
+        True, False,
+        f"HC {checkpoint} ménage ce matin · tank_middle {mid:.1f}°C < {floor:.0f}°C",
+        "heat_hc",
+    )
+
+
 def _room_for_heater(i: Inputs, thr: Thresholds) -> bool:
     """Whether the heater fits under the subscription. Unread: it does."""
     return (i.grid_import_w is None
@@ -526,6 +544,9 @@ def _hc_checkpoint_action(i: Inputs, thr: Thresholds) -> Decision | None:
         rouge_eve = _rouge_eve_fill(i, thr, mid, "01:00")
         if rouge_eve is not None:
             return rouge_eve
+        cleaning = _cleaning_fill(i, mid, "01:00")
+        if cleaning is not None:
+            return cleaning
         # ROUTEUR: comfort next — below this floor the weather is irrelevant.
         if mid < thr.hc_comfort_floor_c:
             return Decision(
@@ -577,6 +598,9 @@ def _hc_checkpoint_action(i: Inputs, thr: Thresholds) -> Decision | None:
         rouge_eve = _rouge_eve_fill(i, thr, mid, "03:30")
         if rouge_eve is not None:
             return rouge_eve
+        cleaning = _cleaning_fill(i, projected, "03:30")
+        if cleaning is not None:
+            return cleaning
         if projected < thr.hc_comfort_floor_c:
             return Decision(
                 True, False,
@@ -624,6 +648,18 @@ def decide(i: Inputs, thr: Thresholds) -> Decision:
             action=d.action,
         )
     return d
+
+
+def _vacation(i: Inputs, thr: Thresholds) -> Decision:
+    """Away: the sun's surplus only, as `solar_only` — save the cleaner's
+    morning, filled at night like any other."""
+    if i.is_hc and not i.signal_currently_on:
+        cleaning = _hc_start(i, thr)
+        held = cleaning.deferred if cleaning is not None else None
+        if cleaning is not None and "ménage" in cleaning.reason + (held.reason if held else ""):
+            return cleaning
+    d = _decide_impl(replace(i, mode=MODE_SOLAR_ONLY, vacation=False), thr)
+    return replace(d, reason=d.reason.replace("manual=solar_only", "vacances · surplus seulement"))
 
 
 def _decide_impl(i: Inputs, thr: Thresholds) -> Decision:
@@ -680,6 +716,8 @@ def _decide_impl(i: Inputs, thr: Thresholds) -> Decision:
             else "manual=hc_only · waiting for HC or full",
             "heat_hc" if on else "wait",
         )
+    if i.mode == MODE_AUTO and i.vacation:
+        return _vacation(i, thr)
     if i.mode == MODE_SOLAR_ONLY:
         has_surplus = _surplus_covers_heater(i, thr)
         # If we're holding the contactor due to the 2h commit, stay on but

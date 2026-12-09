@@ -119,6 +119,10 @@ class SolarRouter:
         # "name: watts" per cycle reserved on the last tick, for display.
         self.running_reserves: list[str] = []
         self._started = dt_util.utcnow()
+        # Set by the clim planner before each tick: away on holiday, and the
+        # tank middle the cleaner needs this morning (None: not her day).
+        self.vacation = False
+        self.cleaning_floor_c: float | None = None
 
     # ------------------------------------------------------------ settings
 
@@ -384,6 +388,7 @@ class SolarRouter:
             boost_until=memory.boost_until,
             grid_import_w=grid_raw, hc_deferred=memory.hc_deferred,
             hc_rearm=memory.hc_rearm,
+            vacation=self.vacation, cleaning_floor_c=self.cleaning_floor_c,
         )
 
     def _pool_inputs(self, now: datetime, smoothed: float, speed: int,

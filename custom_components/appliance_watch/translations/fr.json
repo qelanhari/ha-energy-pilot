@@ -162,7 +162,8 @@
           "cowork_calendar": "Calendrier des jours de cowork (événements « Cowork »)",
           "kids_calendars": "Calendriers des enfants (absences)",
           "salon_lights": "Lumières du salon (toutes éteintes le soir = coucher)",
-          "salon_tv_entity": "TV du salon (en lecture = pas couché)"
+          "salon_tv_entity": "TV du salon (en lecture = pas couché)",
+          "trip_calendar": "Calendrier des vacances (« Vacances … » sur la journée entière)"
         }
       }
     }
@@ -183,6 +184,9 @@
       },
       "clim_sans_demande": {
         "name": "Clim sans demande"
+      },
+      "vacances": {
+        "name": "Vacances"
       }
     },
     "button": {
@@ -367,6 +371,14 @@
           "v3": "Vitesse 3",
           "summer": "Été"
         }
+      },
+      "mode_vacances": {
+        "name": "Mode vacances",
+        "state": {
+          "auto": "Calendrier",
+          "on": "En vacances",
+          "off": "Jamais"
+        }
       }
     },
     "number": {
@@ -420,6 +432,27 @@
       },
       "salon_night_c": {
         "name": "Salon la nuit"
+      },
+      "trip_c": {
+        "name": "Vacances : hors-gel"
+      },
+      "trip_sun_c": {
+        "name": "Vacances : consigne sur surplus solaire"
+      },
+      "trip_surplus_w": {
+        "name": "Vacances : surplus minimal pour la clim"
+      },
+      "cleaning_day": {
+        "name": "Jour du ménage (1 = lundi … 7 = dimanche, 0 = jamais)"
+      },
+      "cleaning_c": {
+        "name": "Ménage : minimum en hiver"
+      },
+      "cleaning_summer_c": {
+        "name": "Ménage : maximum en été"
+      },
+      "cleaning_water_c": {
+        "name": "Ménage : eau chaude (sonde milieu)"
       }
     },
     "time": {
@@ -455,6 +488,15 @@
       },
       "evening_start": {
         "name": "Début de soirée (lumières éteintes = coucher)"
+      },
+      "trip_back": {
+        "name": "Retour de vacances (dernier jour)"
+      },
+      "cleaning_start": {
+        "name": "Début du ménage"
+      },
+      "cleaning_end": {
+        "name": "Fin du ménage"
       }
     }
   },

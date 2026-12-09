@@ -346,6 +346,8 @@ class ApplianceCoordinator(DataUpdateCoordinator[dict[str, WatcherState]]):
         self.async_set_updated_data(self.states)
 
     async def _process(self, now: datetime, *, tick: bool = False) -> None:
+        # Holidays and the cleaner's morning, before the battery and router.
+        await self.planner.observe(now)
         # First: the residual and the router both need the battery's power.
         battery = self.battery.observe(now)
         transitions = self._dishwasher_events(now, tick)

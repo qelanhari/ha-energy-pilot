@@ -1176,3 +1176,52 @@ class TestNightRestart:
     def test_rouge_eve_at_01h00_boosts_below_the_comfort_floor(self, base_inputs, thr):
         d = decide(self._night(base_inputs, 1, 0, tank_middle_c=41.0), thr)
         assert (d.signal_switch_on, d.boost_mode_on) == (True, True)
+
+
+# ----------------------------------------------------------------------------
+# ROUTEUR: holidays and the cleaner's morning
+# ----------------------------------------------------------------------------
+
+
+class TestHolidays:
+    @staticmethod
+    def _at(base, hour, minute=0, **changes):
+        now = base.now.replace(hour=hour, minute=minute)
+        return replace(base, now=now, is_hc=hour < 6 or hour >= 22, **changes)
+
+    def test_away_the_heater_waits_for_the_sun(self, base_inputs, thr):
+        d = decide(replace(base_inputs, vacation=True, grid_smooth_w=-300.0), thr)
+        assert d.signal_switch_on is False
+
+    def test_away_a_surplus_heats(self, base_inputs, thr):
+        d = decide(replace(base_inputs, vacation=True, grid_smooth_w=-1500.0), thr)
+        assert d.signal_switch_on and "vacances" in d.reason
+
+    def test_away_no_night_top_up(self, base_inputs, thr):
+        d = decide(self._at(base_inputs, 1, 0, vacation=True, tank_middle_c=38.0,
+                            forecast_tomorrow_kwh=2.0), thr)
+        assert d.signal_switch_on is False
+
+    def test_a_hand_mode_outranks_the_holidays(self, base_inputs, thr):
+        d = decide(replace(base_inputs, vacation=True, mode=MODE_HC_ONLY, is_hc=True,
+                           energy_needed_kwh=2.0), thr)
+        assert d.signal_switch_on is True
+
+    def test_cleaner_morning_fills_at_01h00(self, base_inputs, thr):
+        d = decide(self._at(base_inputs, 1, 0, tank_middle_c=49.0, cleaning_floor_c=50.0), thr)
+        assert d.signal_switch_on and "ménage" in d.reason
+
+    def test_cleaner_morning_fills_even_away(self, base_inputs, thr):
+        d = decide(self._at(base_inputs, 1, 0, vacation=True, tank_middle_c=40.0,
+                            cleaning_floor_c=50.0), thr)
+        assert d.signal_switch_on and "ménage" in d.reason
+
+    def test_cleaner_morning_at_03h30_reads_the_dawn(self, base_inputs, thr):
+        """50.5 °C at 03:30 is ~49 °C at 06:00: filled."""
+        d = decide(self._at(base_inputs, 3, 30, tank_middle_c=50.5, cleaning_floor_c=50.0), thr)
+        assert d.signal_switch_on is True
+
+    def test_cleaner_morning_hot_enough(self, base_inputs, thr):
+        d = decide(self._at(base_inputs, 1, 0, tank_middle_c=52.0, cleaning_floor_c=50.0,
+                            forecast_tomorrow_kwh=20.0), thr)
+        assert d.signal_switch_on is False

@@ -13,6 +13,7 @@ from test_setup import DATA, entity_id, setup_entry
 from custom_components.appliance_watch.const import (
     CONF_CHLOE_WORK,
     CONF_PRESENCE,
+    CONF_TRIP_CALENDAR,
     CONF_ZONE_KIDS,
     CONF_ZONE_SALON,
     DOMAIN,
@@ -33,9 +34,16 @@ def house(hass) -> None:
     hass.states.async_set(PRESENCE, "on")
 
 
-def calendar(hass, calls: list[ServiceCall]) -> None:
+COMMUN = "calendar.commun"
+AWAY = {"start": "2026-12-05", "end": "2026-12-16", "summary": "Vacances Saint Sauves"}
+
+
+def calendar(hass, calls: list[ServiceCall], trips: tuple[dict, ...] = ()) -> None:
     async def get_events(call: ServiceCall) -> ServiceResponse:
         calls.append(call)
+        if call.data["entity_id"] == COMMUN:
+            return {COMMUN: {"events": [*trips, {"start": "2026-12-08", "end": "2026-12-09",
+                                                 "summary": "Vacances chloé"}]}}
         return {WORK: {"events": [{"start": "2026-12-08T10:30:00+01:00",
                                    "end": "2026-12-08T18:00:00+01:00",
                                    "summary": "Travail"}]}}
@@ -86,3 +94,37 @@ async def test_a_setting_survives_a_reload(hass, tuesday_noon):
     assert await hass.config_entries.async_reload(entry.entry_id)
     await hass.async_block_till_done()
     assert hass.data[DOMAIN][entry.entry_id].planner.settings.kids_back_early == time(16, 30)
+
+
+async def test_a_trip_in_the_calendar_puts_the_house_on_holiday(hass, tuesday_noon):
+    await hass.config.async_set_time_zone("Europe/Paris")
+    house(hass)
+    calendar(hass, [], (AWAY,))
+    entry = await setup_entry(hass, {**PLANNED, CONF_TRIP_CALENDAR: COMMUN})
+    await run(hass, tuesday_noon, 1)
+    coordinator = hass.data[DOMAIN][entry.entry_id]
+    state = hass.states.get(entity_id(hass, entry, "climat_vacances"))
+    assert (state.state, state.attributes["retour"], coordinator.router.vacation,
+            coordinator.battery.vacation) == ("on", "2026-12-15 18:00", True, True)
+
+
+async def test_chloes_days_off_are_not_a_trip(hass, tuesday_noon):
+    house(hass)
+    calendar(hass, [])
+    entry = await setup_entry(hass, {**PLANNED, CONF_TRIP_CALENDAR: COMMUN})
+    await run(hass, tuesday_noon, 1)
+    assert hass.states.get(entity_id(hass, entry, "climat_vacances")).state == "off"
+
+
+async def test_holiday_mode_by_hand_survives_a_reload(hass, tuesday_noon):
+    house(hass)
+    calendar(hass, [])
+    entry = await setup_entry(hass, PLANNED)
+    await hass.services.async_call(
+        "select", "select_option",
+        {"entity_id": entity_id(hass, entry, "climat_mode_vacances"), "option": "on"},
+        blocking=True)
+    assert await hass.config_entries.async_reload(entry.entry_id)
+    await hass.async_block_till_done()
+    await run(hass, tuesday_noon, 1)
+    assert hass.data[DOMAIN][entry.entry_id].router.vacation is True

@@ -11,7 +11,10 @@ rest of the day is projected from the calendars and the household's rules:
   automations did), from ``school_leave`` until they come back with Chloé —
   the end of her work plus her commute, never before ``kids_back_early`` nor
   after ``kids_back_late`` — and during their own calendar's events;
-* I am away during a « Cowork » event; otherwise I am taken to be home.
+* I am away during a « Cowork » event; otherwise I am taken to be home;
+* a trip (:mod:`logic.vacation`) empties the house until its return;
+* the cleaner comes on ``cleaning_day`` (Tuesday) from ``cleaning_start`` to
+  ``cleaning_end``, trips included.
 
 While the house is empty now, it stays empty until someone is due back: the
 end of Chloé's work or the children's return. Unannounced, it stays empty.
@@ -66,6 +69,19 @@ class HouseSettings:
     salon_floor_c: float = 18
     bedroom_floor_c: float = 16
     rouge_max_cut_c: float = 2
+    # Away on holiday: frost guard, more on a full battery's surplus, back
+    # warm on the last day at trip_back.
+    trip_back: time = time(18, 0)
+    trip_c: float = 12
+    trip_sun_c: float = 20
+    trip_surplus_w: float = 1000
+    # The cleaner: 1 = Monday … 7 = Sunday, 0 = never.
+    cleaning_day: float = 2
+    cleaning_start: time = time(9, 0)
+    cleaning_end: time = time(12, 0)
+    cleaning_c: float = 18
+    cleaning_summer_c: float = 27
+    cleaning_water_c: float = 50
 
     @property
     def commute(self) -> timedelta:
@@ -96,6 +112,13 @@ class HouseInputs:
     kids_away: tuple[Span, ...] = ()
     salon_dark_since: datetime | None = None  # every salon light off since
     tv_on: bool = False
+    trips: tuple[Span, ...] = ()  # away on holiday, until the return
+
+
+def cleaning_morning(at: datetime, settings: HouseSettings) -> bool:
+    """Her day, before she comes: the night that readies the tank."""
+    return (at.isoweekday() == int(settings.cleaning_day)
+            and at.time() < settings.cleaning_start)
 
 
 def _at(day: date, clock: time, tz: object) -> datetime:
@@ -179,9 +202,21 @@ class Occupancy:
 
     # ------------------------------------------------------------ the house
 
+    def on_trip(self, at: datetime) -> bool:
+        return any(span.covers(at) for span in self.inputs.trips)
+
+    def cleaning(self, at: datetime) -> bool:
+        """The cleaner is here (holidays included)."""
+        settings = self.settings
+        return (at.isoweekday() == int(settings.cleaning_day)
+                and settings.cleaning_start <= at.time() < settings.cleaning_end)
+
     def _announced_return(self) -> datetime | None:
         """While the house is empty: the first time someone is due back."""
         now, due = self.now, []
+        trip = [span.end for span in self.inputs.trips if span.covers(now)]
+        if trip:
+            return max(trip)
         for span in self.inputs.chloe_work:
             if span.end + self.settings.commute > now:
                 due.append(span.end + self.settings.commute)

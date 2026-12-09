@@ -11,12 +11,13 @@ from typing import Any
 
 from homeassistant.components.binary_sensor import BinarySensorDeviceClass, BinarySensorEntity
 from homeassistant.components.number import NumberEntity, NumberMode
+from homeassistant.components.select import SelectEntity
 from homeassistant.components.sensor import SensorEntity
 from homeassistant.components.time import TimeEntity
-from homeassistant.const import EntityCategory, UnitOfTemperature, UnitOfTime
+from homeassistant.const import EntityCategory, UnitOfPower, UnitOfTemperature, UnitOfTime
 from homeassistant.util import dt as dt_util
 
-from .climate_planner import NUMBER_SETTINGS, TIME_SETTINGS, ClimatePlanner
+from .climate_planner import NUMBER_SETTINGS, TIME_SETTINGS, VACATION_MODES, ClimatePlanner
 from .const import CLIMATE
 from .coordinator import ApplianceCoordinator
 from .entity import QUIET_WRITE_S, ApplianceEntity
@@ -106,6 +107,48 @@ class ClimWithoutDemandSensor(ClimateEntity, BinarySensorEntity):
         return {"depuis": since.isoformat() if since else None}
 
 
+class VacationSensor(ClimateEntity, BinarySensorEntity):
+    """On while away on holiday: the clim at its frost guard, the heater on
+    the sun alone, the battery first."""
+
+    _attr_icon = "mdi:bag-suitcase"
+
+    def __init__(self, coordinator: ApplianceCoordinator) -> None:
+        super().__init__(coordinator, "vacances")
+
+    @property
+    def is_on(self) -> bool:
+        return self.planner.away
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any]:
+        planner, trip = self.planner, self.planner.trip
+        back = planner.settings.trip_back
+        return {"mode": planner.vacation_mode,
+                "sejour": trip.name if trip else None,
+                "du": trip.first_day.isoformat() if trip else None,
+                "retour": f"{trip.last_day.isoformat()} {back:%H:%M}" if trip else None,
+                "chauffe_eau_solaire_seul": planner.water_vacation}
+
+
+class VacationModeSelect(ClimateEntity, SelectEntity):
+    """auto: the calendar decides; on / off: by hand."""
+
+    _attr_icon = "mdi:bag-suitcase-outline"
+    _attr_options = list(VACATION_MODES)
+
+    def __init__(self, coordinator: ApplianceCoordinator) -> None:
+        super().__init__(coordinator, "mode_vacances")
+
+    @property
+    def current_option(self) -> str:
+        return self.planner.vacation_mode
+
+    async def async_select_option(self, option: str) -> None:
+        await self.planner.async_set_vacation_mode(option)
+        self.async_write_ha_state()
+
+
 class SettingTime(ClimateEntity, TimeEntity):
     _attr_entity_category = EntityCategory.CONFIG
 
@@ -122,10 +165,16 @@ class SettingTime(ClimateEntity, TimeEntity):
         self.async_write_ha_state()
 
 
-def _bounds(name: str) -> tuple[float, float, float, str]:
+def _bounds(name: str) -> tuple[float, float, float, str | None]:
+    if name.endswith("_water_c"):
+        return 40, 60, 1, UnitOfTemperature.CELSIUS
     if name.endswith("_c"):
         return (0, 6, 0.5, UnitOfTemperature.CELSIUS) if "cut" in name else (
-            12, 28, 0.5, UnitOfTemperature.CELSIUS)
+            8, 30, 0.5, UnitOfTemperature.CELSIUS)
+    if name.endswith("_w"):
+        return 300, 4000, 100, UnitOfPower.WATT
+    if name.endswith("_day"):
+        return 0, 7, 1, None
     if name.endswith("_min"):
         return 0, 120, 5, UnitOfTime.MINUTES
     return 0, 48, 0.5, UnitOfTime.HOURS
@@ -156,7 +205,13 @@ def climate_sensors(coordinator: ApplianceCoordinator) -> list[SensorEntity]:
 
 
 def climate_binary_sensors(coordinator: ApplianceCoordinator) -> list[BinarySensorEntity]:
-    return [ClimWithoutDemandSensor(coordinator)] if coordinator.planner.configured else []
+    if not coordinator.planner.configured:
+        return []
+    return [ClimWithoutDemandSensor(coordinator), VacationSensor(coordinator)]
+
+
+def climate_selects(coordinator: ApplianceCoordinator) -> list[SelectEntity]:
+    return [VacationModeSelect(coordinator)] if coordinator.planner.configured else []
 
 
 def climate_times(coordinator: ApplianceCoordinator) -> list[TimeEntity]:

@@ -44,11 +44,16 @@ def work(day: datetime, start: tuple[int, int], end: tuple[int, int]) -> Span:
     return Span(at(day, *start), at(day, *end))
 
 
-def plan(now: datetime, energy: Energy | None = None, **inputs: object) -> dict[str, ZonePlan]:
+# The cleaner off, except in her own tests: most of these are on a Tuesday.
+NO_CLEANER = HouseSettings(cleaning_day=0)
+
+
+def plan(now: datetime, energy: Energy | None = None, settings: HouseSettings = NO_CLEANER,
+         **inputs: object) -> dict[str, ZonePlan]:
     values: dict[str, object] = {"home": True, "home_since": None, "me_home": True,
                                  "workday_today": now.weekday() < 5}
     values.update(inputs)
-    occ = Occupancy(now, HouseInputs(**values), HouseSettings())  # type: ignore[arg-type]
+    occ = Occupancy(now, HouseInputs(**values), settings)  # type: ignore[arg-type]
     return plan_house(now, occ, ROOMS, energy or Energy(outdoor_c=8.0))
 
 
@@ -268,3 +273,76 @@ def test_a_zone_calling_clears_it() -> None:
     watch.feed(now, 900, calling=False)
     watch.feed(now + timedelta(minutes=10), 900, calling=True)
     assert not watch.alert(now + timedelta(minutes=20))
+
+
+# ------------------------------------------------------------------ holidays
+
+CLEANER = HouseSettings()
+# Away from Saturday 05/12 to Tuesday 15/12, back at 18:00.
+TRIP = Span(datetime(2026, 12, 5, tzinfo=TZ), datetime(2026, 12, 15, 18, tzinfo=TZ))
+
+
+def test_away_every_room_holds_the_frost_guard() -> None:
+    plans = plan(at(WEDNESDAY, 10), home=False, trips=(TRIP,))
+    assert {zone: target(p, at(WEDNESDAY, 14)) for zone, p in plans.items()} == {
+        "salon": 12, "bureau": 12, "parents": 12, "malo": 12}
+
+
+def test_away_a_full_battery_surplus_warms_the_rooms_now() -> None:
+    energy = Energy(outdoor_c=8.0, surplus_w=1500, battery_full=True)
+    plans = plan(at(WEDNESDAY, 13), energy, home=False, trips=(TRIP,))
+    assert (target(plans["salon"], at(WEDNESDAY, 13)),
+            target(plans["salon"], at(WEDNESDAY, 15))) == (20, 12)
+
+
+def test_away_a_surplus_with_the_battery_charging_does_not() -> None:
+    energy = Energy(outdoor_c=8.0, surplus_w=1500, battery_full=False)
+    plans = plan(at(WEDNESDAY, 13), energy, home=False, trips=(TRIP,))
+    assert target(plans["salon"], at(WEDNESDAY, 13)) == 12
+
+
+def test_the_last_day_is_warm_by_the_return() -> None:
+    plans = plan(datetime(2026, 12, 15, 8, tzinfo=TZ), home=False, trips=(TRIP,),
+                 settings=NO_CLEANER)
+    salon = plans["salon"]
+    assert (target(salon, datetime(2026, 12, 15, 18, tzinfo=TZ)) == 22
+            and "préchauffe" in reason(salon, datetime(2026, 12, 15, 17, tzinfo=TZ)))
+
+
+# ------------------------------------------------------------------ cleaner
+
+
+def test_cleaner_finds_every_room_at_18() -> None:
+    plans = plan(at(TUESDAY, 6), settings=CLEANER, me_home=False)
+    assert all(target(p, at(TUESDAY, 9)) >= 18 for p in plans.values())
+
+
+def test_cleaner_a_cold_room_is_preheated_for_9() -> None:
+    """Away, the bedroom drifted to 14 °C: 4 °C at 0.7 °C/h starts before 03:30."""
+    occ = Occupancy(at(TUESDAY, 1), HouseInputs(home=False, home_since=None, me_home=False,
+                                                trips=(TRIP,)), CLEANER)
+    cold = {"malo": Room(KIDS, temp_c=14.0, rate_c_h=0.7, loss_per_h=0.004)}
+    malo = plan_house(at(TUESDAY, 1), occ, cold, Energy(outdoor_c=8.0))["malo"]
+    assert (target(malo, at(TUESDAY, 3, 30)), target(malo, at(TUESDAY, 13))) == (18, 12)
+
+
+def test_cleaner_while_away() -> None:
+    plans = plan(at(TUESDAY, 6), settings=CLEANER, home=False, trips=(TRIP,))
+    assert (target(plans["parents"], at(TUESDAY, 10)),
+            target(plans["parents"], at(TUESDAY, 13))) == (18, 12)
+
+
+def test_cleaner_in_summer_at_most_27() -> None:
+    plans = plan(at(TUESDAY, 6), Energy(outdoor_c=30.0, cooling=True), settings=CLEANER)
+    assert reason(plans["salon"], at(TUESDAY, 10)) == "ménage" and target(
+        plans["salon"], at(TUESDAY, 10)) == 27
+
+
+def test_cleaner_keeps_a_warmer_salon() -> None:
+    plans = plan(at(TUESDAY, 6), settings=CLEANER, chloe_work=(work(TUESDAY, (8, 30), (18, 0)),))
+    assert target(plans["salon"], at(TUESDAY, 10)) == 20
+
+
+def test_cleaner_bureau_projected_still_says_if_i_am_there() -> None:
+    plans = plan(at(TUESDAY, 6), settings=CLEANER)
+    assert reason(plans["bureau"], at(TUESDAY, 10)) == "ménage · 23 °C si tu es là"

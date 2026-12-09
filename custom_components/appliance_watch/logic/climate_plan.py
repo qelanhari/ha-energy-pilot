@@ -8,6 +8,11 @@ Built in quarter-hours from :mod:`logic.occupancy`, then two passes:
   there (its learned heating speed, from the temperature it will have
   drifted to by then), plus a quarter-hour: warm *at* 17:00, not after.
   The bureau never anticipates: it starts when I am back.
+* **trip** — away on holiday every room holds the frost guard, more on the
+  surplus of a full battery (now only: a surplus is not planned); the
+  return on the last day is a rise like any other, preheated.
+* **cleaning** — on the cleaner's morning every room is at least 18 °C,
+  preheated for her arrival; with the clim cooling, at most 27 °C.
 * **Rouge** — on a Rouge day's peak hours (06:00–22:00) the salon and the
   bureau give up 1 °C, 2 °C while the battery runs below its trajectory
   (51 % at 18:00, +3 %/h before, −7 %/h after). Bedrooms never.
@@ -48,6 +53,8 @@ class Want:
     # What the room must have reached when this starts, if less than the
     # target: the salon at 20 °C when the house gets up, 22 °C after.
     ready_c: float | None = None
+    # Whether a rise is preheated (not the bureau: it starts when I am back).
+    anticipate: bool = True
 
 
 @dataclass(frozen=True)
@@ -72,6 +79,9 @@ class Energy:
     rouge_tomorrow: bool = False
     soc_pct: float | None = None
     outdoor_c: float | None = None
+    cooling: bool = False  # the master is cooling: summer
+    surplus_w: float | None = None  # what goes out to the grid now
+    battery_full: bool | None = None
 
 
 @dataclass(frozen=True)
@@ -148,7 +158,7 @@ def bureau_want(at: datetime, occ: Occupancy) -> Want:
                     else "pas à la maison")
     projected = at > occ.now + STEP
     return Want(settings.bureau_c, "travail" + (" (si tu es là)" if projected else ""),
-                conditional=projected)
+                conditional=projected, anticipate=False)
 
 
 def bedroom_want(at: datetime, occ: Occupancy, kids: bool,
@@ -190,11 +200,36 @@ def _kids_room(at: datetime, occ: Occupancy, morning: dict[date, datetime] | Non
 
 def want(role: str, at: datetime, occ: Occupancy, energy: Energy,
          morning: dict[date, datetime] | None = None) -> Want:
-    if role == SALON:
-        return salon_want(at, occ, energy)
-    if role == BUREAU:
-        return bureau_want(at, occ)
-    return bedroom_want(at, occ, kids=role == KIDS, morning=morning)
+    if occ.on_trip(at):
+        wanted = trip_want(at, occ, energy)
+    elif role == SALON:
+        wanted = salon_want(at, occ, energy)
+    elif role == BUREAU:
+        wanted = bureau_want(at, occ)
+    else:
+        wanted = bedroom_want(at, occ, kids=role == KIDS, morning=morning)
+    return cleaning_want(wanted, occ.settings, energy) if occ.cleaning(at) else wanted
+
+
+def trip_want(at: datetime, occ: Occupancy, energy: Energy) -> Want:
+    """Frost guard; warmer on a full battery's surplus, now only."""
+    settings = occ.settings
+    if (at < occ.now + STEP and energy.battery_full
+            and (energy.surplus_w or 0) >= settings.trip_surplus_w):
+        return Want(settings.trip_sun_c, "vacances · surplus solaire")
+    return Want(settings.trip_c, "vacances")
+
+
+def cleaning_want(wanted: Want, settings: HouseSettings, energy: Energy) -> Want:
+    """At least 18 °C for the cleaner; cooling, at most 27 °C."""
+    if energy.cooling:
+        return Want(settings.cleaning_summer_c, "ménage")
+    # The bureau projected (only if I am there) does not warm it for her.
+    if wanted.target_c is not None and wanted.target_c >= settings.cleaning_c:
+        if not wanted.conditional:
+            return wanted
+        return Want(settings.cleaning_c, f"ménage · {wanted.target_c:g} °C si tu es là")
+    return Want(settings.cleaning_c, "ménage")
 
 
 # ---------------------------------------------------------------- planning
@@ -223,14 +258,14 @@ def _simulate(temp_c: float, wants: list[Want], room: Room, outdoor_c: float,
 
 def _preheat(slots: list[datetime], wants: list[Want], room: Room,
              outdoor_c: float | None) -> list[Want]:
-    if room.role == BUREAU or room.temp_c is None or outdoor_c is None:
+    if room.temp_c is None or outdoor_c is None:
         return wants
     rate = room.rate_c_h or FALLBACK_RATE_C_H
     out = list(wants)
     for i in range(1, len(slots)):
         rise = out[i].target_c
         before = out[i - 1].target_c
-        if rise is None or (before is not None and before >= rise):
+        if rise is None or not out[i].anticipate or (before is not None and before >= rise):
             continue
         ready = min(out[i].ready_c or rise, rise)
         reached = _simulate(room.temp_c, out, room, outdoor_c, i)
@@ -284,7 +319,8 @@ def plan_house(now: datetime, occ: Occupancy, rooms: Mapping[str, Room],
     for zone, room in sorted(rooms.items(), key=lambda item: item[1].role != SALON):
         wants = [want(room.role, at, occ, energy, morning) for at in slots]
         wants = _cut(slots, wants, room.role, energy, occ.settings, now)
-        wants = _preheat(slots, wants, room, energy.outdoor_c)
+        if not energy.cooling:
+            wants = _preheat(slots, wants, room, energy.outdoor_c)
         if room.role == SALON:
             morning = _salon_mornings(slots, wants, occ)
         plans[zone] = _compress(slots, wants, now)

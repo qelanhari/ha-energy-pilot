@@ -162,7 +162,8 @@
           "cowork_calendar": "Cowork calendar (« Cowork » events)",
           "kids_calendars": "Children's calendars (away)",
           "salon_lights": "Living room lights (all off in the evening = bedtime)",
-          "salon_tv_entity": "Living room TV (playing = not in bed)"
+          "salon_tv_entity": "Living room TV (playing = not in bed)",
+          "trip_calendar": "Holiday calendar (all-day « Vacances … » events)"
         }
       }
     }
@@ -183,6 +184,9 @@
       },
       "clim_sans_demande": {
         "name": "Clim drawing without demand"
+      },
+      "vacances": {
+        "name": "Holidays"
       }
     },
     "button": {
@@ -367,6 +371,14 @@
           "v3": "Speed 3",
           "summer": "Summer"
         }
+      },
+      "mode_vacances": {
+        "name": "Holiday mode",
+        "state": {
+          "auto": "Calendar",
+          "on": "Away",
+          "off": "Never"
+        }
       }
     },
     "number": {
@@ -420,6 +432,27 @@
       },
       "salon_night_c": {
         "name": "Living room at night"
+      },
+      "trip_c": {
+        "name": "Holidays: frost guard"
+      },
+      "trip_sun_c": {
+        "name": "Holidays: setpoint on solar surplus"
+      },
+      "trip_surplus_w": {
+        "name": "Holidays: minimum surplus for the clim"
+      },
+      "cleaning_day": {
+        "name": "Cleaning day (1 = Monday … 7 = Sunday, 0 = never)"
+      },
+      "cleaning_c": {
+        "name": "Cleaning: winter minimum"
+      },
+      "cleaning_summer_c": {
+        "name": "Cleaning: summer maximum"
+      },
+      "cleaning_water_c": {
+        "name": "Cleaning: hot water (middle probe)"
       }
     },
     "time": {
@@ -455,6 +488,15 @@
       },
       "evening_start": {
         "name": "Evening starts (lights off = bedtime)"
+      },
+      "trip_back": {
+        "name": "Back from holidays (last day)"
+      },
+      "cleaning_start": {
+        "name": "Cleaning starts"
+      },
+      "cleaning_end": {
+        "name": "Cleaning ends"
       }
     }
   },
