@@ -362,7 +362,9 @@ heater with its 200 W margin.
   delivered: 26 right with the Open-Meteo curve, 16 with Forecast.Solar's
   daily total (which heated at night before 12 sunny days).
 - **Daytime start**: a two-hour hold is committed only if its next two hours
-  give at least half of it on the sun. The meters set the level: the surplus
+  give at least half of it on the sun — the whole of it plus 30 % while the
+  battery is not full (≥ 0.24.2): its "surplus" is then the battery's charge,
+  and the shortfall comes back out of it (09/12, 14:01). The meters set the level: the surplus
   measured now, moved hour by hour by how much the curve says production
   rises or falls. The forecast only gives the shape. On 18 Nov the curve alone
   (bias 0.73, house profile swollen by a car charge) saw no usable hour, while

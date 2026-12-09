@@ -14,7 +14,7 @@ mid-cycle inherits the two-hour hold and the v3 session as they are.
 from __future__ import annotations
 
 import logging
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime, time, timedelta
 from typing import Any
 
@@ -278,7 +278,8 @@ class SolarRouter:
         pool = self._pool_inputs(local, smoothed, pump_speed, filtered)
         # The pump's watts are the heater's by priority, over the hold too.
         yielded = pump_yield_w(pool, self.pool_thresholds()) if powered else 0.0
-        water = self._water_inputs(local, grid, smoothed, yielded)
+        water = replace(self._water_inputs(local, grid, smoothed, yielded),
+                        battery_full=battery.full)
         self._observe(now, water, pool)
         self.snapshot = Snapshot(water=water, pool=pool, pool_powered=powered)
         self.allocation = route(smoothed, water, self.water_thresholds(),

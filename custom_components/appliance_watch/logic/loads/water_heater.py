@@ -105,6 +105,8 @@ class Inputs:
     hc_rearm: "Decision | None" = None
     # ROUTEUR: away on holiday — the sun's surplus only, battery first.
     vacation: bool = False
+    # ROUTEUR: the battery at its ceiling; None without a battery read.
+    battery_full: bool | None = None
     # ROUTEUR: the cleaner comes this morning: the tank middle she needs by
     # then, filled at the night checkpoints. None: not her morning.
     cleaning_floor_c: float | None = None
@@ -203,6 +205,11 @@ class Thresholds:
     # at least this share of it — the same "half the cycle from the sun" the
     # washer's solar start settles for when nothing better is coming.
     hold_solar_share: float = 0.5
+    # ROUTEUR: with a battery not yet full, the "surplus" is mostly what it
+    # was storing, and the hold's shortfall comes back out of it: the curve
+    # must then carry the whole hold, with a margin (09/12: started at 14:01
+    # on 1.29 kWh for a 1.3 kWh hold, the battery finished it).
+    hold_solar_share_charging: float = 1.3
     # ROUTEUR: the 12 kVA subscription. A night cycle does not start when the
     # meter plus the heater would pass this (real power, 1 kVA kept for the
     # power factor and the clim's starts); it is retried until
@@ -813,7 +820,9 @@ def _decide_impl(i: Inputs, thr: Thresholds) -> Decision:
             # ROUTEUR: the curve says whether the next two hours hold, rather
             # than whether the whole day's total covers the need.
             hold_kwh = thr.heater_nominal_w * thr.signal_min_hold_minutes / 60 / 1000
-            forecast_says_cover = i.solar_usable_hold_kwh >= thr.hold_solar_share * hold_kwh
+            share = (thr.hold_solar_share_charging if i.battery_full is False
+                     else thr.hold_solar_share)
+            forecast_says_cover = i.solar_usable_hold_kwh >= share * hold_kwh
         else:
             forecast_says_cover = will_likely_cover_heating_need(
                 i.forecast_today_kwh,

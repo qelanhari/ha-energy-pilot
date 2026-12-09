@@ -1236,3 +1236,24 @@ class TestHolidays:
         d = decide(self._at(base_inputs, 1, 0, vacation=True, tank_middle_c=40.0,
                             tempo_next_color="Rouge"), thr)
         assert d.signal_switch_on is False
+
+
+class TestSunStartWithTheBatteryCharging:
+    """09/12: started at 14:01 on 1.29 kWh of sun for a 2 h hold; the
+    battery, at 46 %, finished it."""
+
+    def _start(self, base_inputs, thr, usable, full):
+        return decide(replace(base_inputs, grid_smooth_w=-1500.0, solar_usable_hold_kwh=usable,
+                              battery_full=full), thr)
+
+    def test_battery_charging_needs_the_whole_hold_and_a_margin(self, base_inputs, thr):
+        hold = thr.heater_nominal_w * thr.signal_min_hold_minutes / 60 / 1000
+        assert self._start(base_inputs, thr, hold * 0.99, False).signal_switch_on is False
+
+    def test_battery_charging_with_ample_sun_starts(self, base_inputs, thr):
+        hold = thr.heater_nominal_w * thr.signal_min_hold_minutes / 60 / 1000
+        assert self._start(base_inputs, thr, hold * 1.4, False).signal_switch_on is True
+
+    def test_battery_full_half_the_hold_is_enough(self, base_inputs, thr):
+        hold = thr.heater_nominal_w * thr.signal_min_hold_minutes / 60 / 1000
+        assert self._start(base_inputs, thr, hold * 0.6, True).signal_switch_on is True
