@@ -13,6 +13,7 @@ from test_setup import DATA, entity_id, setup_entry
 from custom_components.appliance_watch.const import (
     CONF_CHLOE_WORK,
     CONF_CLIM_MODE,
+    CONF_DISTANCES,
     CONF_SALON_WINDOWS,
     CONF_PRESENCE,
     CONF_TRIP_CALENDAR,
@@ -211,3 +212,31 @@ async def test_driving_survives_a_reload(hass, tuesday_noon):
     assert await hass.config_entries.async_reload(entry.entry_id)
     await hass.async_block_till_done()
     assert hass.data[DOMAIN][entry.entry_id].driver.driving is True
+
+
+DIST_Q, DIST_C = "sensor.maison_tankou_distance", "sensor.maison_chloe_distance"
+
+
+async def test_everyone_far_puts_the_house_on_holiday(hass, tuesday_noon):
+    await hass.config.async_set_time_zone("Europe/Paris")
+    house(hass)
+    hass.states.async_set(PRESENCE, "off")
+    for d in (DIST_Q, DIST_C):
+        hass.states.async_set(d, "320000", {"unit_of_measurement": "m"})
+    calendar(hass, [])
+    entry = await setup_entry(hass, {**PLANNED, CONF_DISTANCES: [DIST_Q, DIST_C]})
+    await run(hass, tuesday_noon, 2)
+    planner = hass.data[DOMAIN][entry.entry_id].planner
+    assert (planner.far, planner.away, planner.water_vacation) == (True, True, False)
+
+
+async def test_one_of_us_at_the_shops_is_no_holiday(hass, tuesday_noon):
+    await hass.config.async_set_time_zone("Europe/Paris")
+    house(hass)
+    hass.states.async_set(PRESENCE, "off")
+    hass.states.async_set(DIST_Q, "320000", {"unit_of_measurement": "m"})
+    hass.states.async_set(DIST_C, "3000", {"unit_of_measurement": "m"})
+    calendar(hass, [])
+    entry = await setup_entry(hass, {**PLANNED, CONF_DISTANCES: [DIST_Q, DIST_C]})
+    await run(hass, tuesday_noon, 2)
+    assert hass.data[DOMAIN][entry.entry_id].planner.far is False

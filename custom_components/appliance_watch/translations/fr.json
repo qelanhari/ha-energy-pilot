@@ -164,7 +164,8 @@
           "salon_lights": "Lumières du salon (toutes éteintes le soir = coucher)",
           "salon_tv_entity": "TV du salon (en lecture = pas couché)",
           "trip_calendar": "Calendrier des vacances (« Vacances … » sur la journée entière)",
-          "salon_windows": "Fenêtres en plus pour le salon (pièce ouverte)"
+          "salon_windows": "Fenêtres en plus pour le salon (pièce ouverte)",
+          "distance_entities": "Distances à la maison (Proximité, une par personne)"
         }
       }
     }
@@ -463,6 +464,9 @@
       },
       "trip_hold_soc_pct": {
         "name": "Vacances : batterie minimale pendant la chauffe solaire"
+      },
+      "trip_far_km": {
+        "name": "Loin de la maison au-delà de"
       }
     },
     "time": {

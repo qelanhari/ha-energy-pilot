@@ -164,7 +164,8 @@
           "salon_lights": "Living room lights (all off in the evening = bedtime)",
           "salon_tv_entity": "Living room TV (playing = not in bed)",
           "trip_calendar": "Holiday calendar (all-day « Vacances … » events)",
-          "salon_windows": "Extra windows for the living room (open plan)"
+          "salon_windows": "Extra windows for the living room (open plan)",
+          "distance_entities": "Distances to home (Proximity, one per person)"
         }
       }
     }
@@ -463,6 +464,9 @@
       },
       "trip_hold_soc_pct": {
         "name": "Holidays: battery floor while warming on the sun"
+      },
+      "trip_far_km": {
+        "name": "Far from home beyond"
       }
     },
     "time": {

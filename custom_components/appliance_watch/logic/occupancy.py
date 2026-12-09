@@ -82,6 +82,8 @@ class HouseSettings:
     # Once started on the surplus, the clim draws ~3 kW to climb from 12 °C:
     # the battery covers the climb, down to this, while the sun produces.
     trip_hold_soc_pct: float = 80
+    # Everyone located beyond this (iCloud, Proximity): away as on holiday.
+    trip_far_km: float = 100
     # The cleaner: 1 = Monday … 7 = Sunday, 0 = never.
     cleaning_day: float = 2
     cleaning_start: time = time(9, 0)
@@ -120,6 +122,7 @@ class HouseInputs:
     salon_dark_since: datetime | None = None  # every salon light off since
     tv_on: bool = False
     trips: tuple[Span, ...] = ()  # away on holiday, until the return
+    arriving: datetime | None = None  # someone located on their way home
 
 
 def cleaning_morning(at: datetime, settings: HouseSettings) -> bool:
@@ -210,6 +213,11 @@ class Occupancy:
     # ------------------------------------------------------------ the house
 
     def on_trip(self, at: datetime) -> bool:
+        """Away on holiday at ``at`` — until someone located on their way
+        home is due back."""
+        arriving = self.inputs.arriving
+        if arriving is not None and at >= arriving:
+            return False
         return any(span.covers(at) for span in self.inputs.trips)
 
     def cleaning(self, at: datetime) -> bool:
@@ -220,10 +228,11 @@ class Occupancy:
 
     def _announced_return(self) -> datetime | None:
         """While the house is empty: the first time someone is due back."""
-        now, due = self.now, []
+        now, arriving = self.now, self.inputs.arriving
+        due = [arriving] if arriving is not None else []
         trip = [span.end for span in self.inputs.trips if span.covers(now)]
         if trip:
-            return max(trip)
+            return min([max(trip), *due])
         for span in self.inputs.chloe_work:
             if span.end + self.settings.commute > now:
                 due.append(span.end + self.settings.commute)

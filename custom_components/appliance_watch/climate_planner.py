@@ -35,6 +35,7 @@ from .const import (
     CONF_CLIM_MODE,
     CONF_CLIM_POWER,
     CONF_COWORK,
+    CONF_DISTANCES,
     CONF_HOLIDAY_TODAY,
     CONF_HOLIDAY_TOMORROW,
     CONF_KIDS_CALENDARS,
@@ -68,6 +69,7 @@ from .logic.climate_plan import (
 from .logic.occupancy import HouseInputs, HouseSettings, Occupancy, Span, cleaning_morning
 from .logic.tempo import is_rouge
 from .logic.vacation import Trip, current_or_next, trip_of
+from .logic.whereabouts import Whereabouts
 from .logic.zone_thermal import HEAT, ZONE_ACTION
 from .readings import Reader, Readings
 
@@ -115,6 +117,8 @@ class ClimatePlanner:
         self.away = False
         self.water_vacation = False
         self.trip_warm = False  # away, the rooms warmed on the sun
+        self.where = Whereabouts()
+        self.far = False  # everyone located far from home
 
     # ------------------------------------------------------------ settings
 
@@ -177,8 +181,12 @@ class ClimatePlanner:
         local = dt_util.as_local(now)
         # Someone home (still packing, or back early) cancels the stay.
         empty = not self._someone_home()
+        self._locate(now)
+        self.far = empty and self.where.far(self.settings.trip_far_km)
         start, end = self._away_span(local, self.settings.trip_back)
-        self.away = empty and start is not None and start <= local < end
+        # Far by location is a stay for the clim and the battery's day; the
+        # water heater and the night keep to the calendar (return unknown).
+        self.away = self.far or (empty and start is not None and start <= local < end)
         water_start, water_end = self._away_span(local, WATER_BACK, eve=True)
         self.water_vacation = (empty and water_start is not None
                                and water_start <= local < water_end)
@@ -271,11 +279,24 @@ class ClimatePlanner:
             kids_away=self._events.get(CONF_KIDS_CALENDARS, ()),
             salon_dark_since=self._salon_dark_since(),
             tv_on=self._read.text(CONF_SALON_TV) == "playing",
-            trips=self._trips(local))
+            trips=self._trips(local),
+            arriving=None if self._someone_home() else self.where.arriving(local))
 
     def _trips(self, local: datetime) -> tuple[Span, ...]:
+        if self._someone_home():
+            return ()
         start, end = self._away_span(local, self.settings.trip_back)
-        return () if start is None or self._someone_home() else (Span(start, end),)
+        trips = () if start is None else (Span(start, end),)
+        if self.far:  # return unknown: until someone is seen coming back
+            trips += (Span(local - timedelta(minutes=1), local + OPEN_TRIP),)
+        return trips
+
+    def _locate(self, now: datetime) -> None:
+        """Each person's distance to home, as Proximity gives it."""
+        for entity_id in entry_value(self.entry, CONF_DISTANCES, []) or []:
+            state = self._read.state_of(entity_id)
+            self.where.feed(entity_id, _km(state), dt_util.as_local(
+                state.last_changed) if state is not None else now)
 
     def _someone_home(self) -> bool:
         """Read now; unread is not home: the calendar decides."""
@@ -398,3 +419,15 @@ def settings_from_dict(data: dict[str, Any] | None) -> HouseSettings:
         elif name in NUMBER_SETTINGS and isinstance(value, (int, float)):
             changes[name] = float(value)
     return replace(settings, **changes)
+
+
+def _km(state: Any) -> float | None:
+    """A Proximity distance in km; unread or unknown is None."""
+    if state is None:
+        return None
+    try:
+        value = float(state.state)
+    except ValueError:
+        return None
+    unit = state.attributes.get("unit_of_measurement")
+    return value / 1000 if unit == "m" else value * 1.609344 if unit == "mi" else value

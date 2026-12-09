@@ -611,6 +611,16 @@ salon's lights and TV; extra windows for the salon (open plan). Without the
 salon's zone it is off. « Plan clim » shows each room's setpoint now, why,
 and its next steps.
 
+**Where we are** (0.26, Options → distances to home, one Proximity sensor
+per person, fed by iCloud): everyone beyond « Loin de la maison » (100 km)
+with the house empty is a stay away for the clim and the battery's day, as a
+« Vacances » event would be — the water heater and the night keep to the
+calendar, the return being unknown. Someone getting closer (2 km at least
+between two fixes ≤ 90 min apart, the latest under 2 h old) is due home at
+that pace, clamped to 20–110 km/h: that time is the return, the preheat and
+the end of the stay are timed on it. A few km away (shopping) changes
+nothing: the absence rules apply.
+
 **Driving** (0.25, « Pilotage clim », off by default): each minute, a zone
 whose setpoint differs from the plan is written — setpoint then mode, every
 zone of the tick together (one Overkiz batch). Below the zone's minimum

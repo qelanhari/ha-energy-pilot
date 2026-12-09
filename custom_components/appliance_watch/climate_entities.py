@@ -139,7 +139,10 @@ class VacationSensor(ClimateEntity, BinarySensorEntity):
                 "sejour": trip.name if trip else None,
                 "du": trip.first_day.isoformat() if trip else None,
                 "retour": f"{trip.last_day.isoformat()} {back:%H:%M}" if trip else None,
-                "chauffe_eau_solaire_seul": planner.water_vacation}
+                "chauffe_eau_solaire_seul": planner.water_vacation,
+                "loin": planner.far,
+                "arrivee_estimee": (f"{arriving:%H:%M}" if (arriving := planner.where.arriving(
+                    dt_util.now())) else None)}
 
 
 class VacationModeSelect(ClimateEntity, SelectEntity):
@@ -219,6 +222,8 @@ def _bounds(name: str) -> tuple[float, float, float, str | None]:
         return 300, 4000, 100, UnitOfPower.WATT
     if name.endswith("_pct"):
         return 50, 100, 1, "%"
+    if name.endswith("_km"):
+        return 10, 1000, 10, "km"
     if name.endswith("_day"):
         return 0, 7, 1, None
     if name.endswith("_min"):

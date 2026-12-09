@@ -47,6 +47,7 @@ from .const import (
     CONF_SALON_LIGHTS,
     CONF_SALON_TV,
     CONF_SALON_WINDOWS,
+    CONF_DISTANCES,
     CONF_TRIP_CALENDAR,
     CONF_WORKDAY,
     CONF_ZONE_BUREAU,
@@ -384,4 +385,6 @@ CLIMATE_LISTS: tuple[tuple[str, selector.EntitySelector], ...] = (
     (CONF_SALON_LIGHTS, LIGHTS),
     (CONF_SALON_WINDOWS, selector.EntitySelector(selector.EntitySelectorConfig(
         domain="binary_sensor", multiple=True))),
+    (CONF_DISTANCES, selector.EntitySelector(selector.EntitySelectorConfig(
+        domain="sensor", device_class="distance", multiple=True))),
 )
