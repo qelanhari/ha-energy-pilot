@@ -15,6 +15,7 @@ from custom_components.appliance_watch.const import (
     CONF_CHLOE_WORK,
     CONF_CLIM_MODE,
     CONF_PEOPLE,
+    CONF_PLACE_CALENDARS,
     CONF_WOOSMAP_KEY,
     CONF_SALON_WINDOWS,
     CONF_PRESENCE,
@@ -280,3 +281,52 @@ async def test_leaving_a_place_asks_woosmap(hass, tuesday_noon, aioclient_mock):
     hass.states.async_set(C, "not_home", near(hass))
     await run(hass, tuesday_noon, 2)
     assert planner.where.arriving(dt_util.now()) is not None
+
+
+SPORT = "calendar.sport"
+NEARBY = "https://api.woosmap.com/localities/nearby"
+GEOCODE = "https://api.woosmap.com/localities/geocode"
+ROUTE = "https://api.woosmap.com/distance/route/json"
+
+
+async def test_a_stop_outside_the_zones_is_looked_up(hass, tuesday_noon, aioclient_mock):
+    aioclient_mock.get(NEARBY, json={"results": [
+        {"name": "Boulangerie", "types": ["point_of_interest", "business.shop.bakery"],
+         "geometry": {"location": {"lat": hass.config.latitude + 0.03,
+                                   "lng": hass.config.longitude}}}],
+        "pagination": {"previous_page": None, "next_page": None}})
+    planner = await located(hass, tuesday_noon, {Q: ("not_home", FAR_AWAY),
+                                                 C: ("not_home", near(hass))},
+                            **{CONF_WOOSMAP_KEY: "secret"})
+    await run(hass, tuesday_noon, 12)
+    stop = planner.places.stops[C]
+    assert (stop.poi.name, stop.poi.kind) == ("Boulangerie", "course")
+
+
+async def test_at_an_activity_the_return_is_its_end_plus_the_drive(hass, tuesday_noon,
+                                                                    aioclient_mock):
+    """Tuesday 12:00, hand until 13:00 at the hall, 20 min home: back 13:20."""
+    await hass.config.async_set_time_zone("Europe/Paris")
+    hall = {"latitude": hass.config.latitude + 0.05, "longitude": hass.config.longitude}
+    aioclient_mock.get(GEOCODE, json={"results": [{"formatted_address": "Halle",
+        "geometry": {"location": {"lat": hall["latitude"], "lng": hall["longitude"]}}}]})
+    aioclient_mock.get(ROUTE, json={"status": "OK", "routes": [
+        {"legs": [{"duration": {"value": 1200}}]}]})
+
+    async def get_events(call: ServiceCall) -> ServiceResponse:
+        if call.data["entity_id"] == SPORT:
+            return {SPORT: {"events": [{"start": "2026-12-08T11:00:00+01:00",
+                                        "end": "2026-12-08T13:00:00+01:00",
+                                        "summary": "Hand", "location": "Halle, Prades"}]}}
+        return {call.data["entity_id"]: {"events": []}}
+    hass.services.async_register("calendar", "get_events", get_events,
+                                 supports_response=SupportsResponse.ONLY)
+    house(hass)
+    hass.states.async_set(PRESENCE, "off")
+    hass.states.async_set(Q, "not_home", hall)
+    hass.states.async_set(C, "not_home", hall)
+    entry = await setup_entry(hass, {**PLANNED, CONF_PEOPLE: [Q, C],
+                                     CONF_PLACE_CALENDARS: [SPORT], CONF_WOOSMAP_KEY: "secret"})
+    await run(hass, tuesday_noon, 3)
+    planner = hass.data[DOMAIN][entry.entry_id].planner
+    assert f"{planner.expected:%H:%M}" == "13:20"

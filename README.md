@@ -626,6 +626,19 @@ HA zone they are in. The house's band, with margins against GPS noise:
   heater and the night keep to the calendar.
 - **Unknown** (nobody fresh): today's presence rules.
 
+**Places outside the zones** (0.28): someone outside every zone who stays
+within 150 m for 10 min has stopped; the place is looked up once (Woosmap
+Localities nearby, the closest point of interest within 100 m, else the
+street address; cached by ~100 m cell in the store). Its types say what it
+is: shops, sport, health, school, food… are errands (the house stays warm
+nearby); a hotel is a stay; a bare address is « elsewhere ».
+
+**Activities** (Options → activity calendars: events with an address, e.g.
+sport and family): each address is geocoded once. Someone located within
+300 m of an activity while it runs is due home at its end plus the drive
+(Woosmap, once per address; else 50 km/h + 5 min): the return is preheated
+for it.
+
 **Arrival**: leaving a place or heading home (two fixes ≥ 2 km closer in
 90 min) asks Woosmap for the driving time with traffic, at most every 10 min
 per person (key in the `X-Api-Key` header); without a key or an answer, the

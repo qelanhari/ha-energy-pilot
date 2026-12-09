@@ -38,6 +38,7 @@ from .const import (
     CONF_CLIM_POWER,
     CONF_COWORK,
     CONF_PEOPLE,
+    CONF_PLACE_CALENDARS,
     CONF_WOOSMAP_KEY,
     CONF_HOLIDAY_TODAY,
     CONF_HOLIDAY_TOMORROW,
@@ -73,7 +74,8 @@ from .logic.occupancy import HouseInputs, HouseSettings, Occupancy, Span, cleani
 from .logic.tempo import is_rouge
 from .logic.vacation import Trip, current_or_next, trip_of
 from .logic.whereabouts import FAR, NEAR, Whereabouts, place_kind
-from .woosmap import route_seconds
+from .logic.places import Activity, Places, Poi, activity_at, back_from, poi_kind
+from .woosmap import geocode, nearest_poi, route_seconds
 from .logic.zone_thermal import HEAT, ZONE_ACTION
 from .readings import Reader, Readings
 
@@ -125,6 +127,11 @@ class ClimatePlanner:
         self.far = False  # everyone located far from home
         self.near = False  # someone located close to home
         self._routes: set[str] = set()  # route requests under way
+        self.places = Places()
+        self._activity_events: list[dict[str, Any]] = []
+        self._drives: dict[str, float] = {}  # activity address → seconds home
+        self.expected: datetime | None = None  # back from an activity
+        self.activity: dict[str, str] = {}  # person → activity under way
 
     # ------------------------------------------------------------ settings
 
@@ -148,6 +155,7 @@ class ClimatePlanner:
         if data.get("vacances") in VACATION_MODES:
             self.vacation_mode = data["vacances"]
         self.trip = _trip_from_dict(data.get("sejour"))
+        self._load_places(data.get("lieux") or {})
         self.roles = self.zone_roles()
 
     def _as_dict(self) -> dict[str, Any]:
@@ -155,7 +163,24 @@ class ClimatePlanner:
         return {"reglages": settings_as_dict(self.settings), "vacances": self.vacation_mode,
                 "sejour": None if trip is None else {
                     "du": trip.first_day.isoformat(), "au": trip.last_day.isoformat(),
-                    "nom": trip.name}}
+                    "nom": trip.name},
+                "lieux": self._places_as_dict()}
+
+    def _places_as_dict(self) -> dict[str, Any]:
+        places = self.places
+        return {"poi": {key: None if poi is None else [poi.name, poi.kind]
+                        for key, poi in places.pois.items()},
+                "adresses": {address: None if point is None else list(point)
+                             for address, point in places.addresses.items()},
+                "trajets": dict(self._drives)}
+
+    def _load_places(self, data: dict[str, Any]) -> None:
+        places = self.places
+        for key, poi in (data.get("poi") or {}).items():
+            places.pois[key] = Poi(str(poi[0]), str(poi[1])) if poi else None
+        for address, point in (data.get("adresses") or {}).items():
+            places.addresses[address] = (float(point[0]), float(point[1])) if point else None
+        self._drives = {str(k): float(v) for k, v in (data.get("trajets") or {}).items()}
 
     async def async_set_vacation_mode(self, mode: str) -> None:
         self.vacation_mode = mode
@@ -291,7 +316,8 @@ class ClimatePlanner:
             trips=self._trips(local),
             arriving=None if self._someone_home() else self.where.arriving(local),
             near=(self.where.nearby(local, self.settings.near_km)
-                  if self.near else None))
+                  if self.near else None),
+            expected=None if self._someone_home() else self.expected)
 
     def _trips(self, local: datetime) -> tuple[Span, ...]:
         if self._someone_home() or self.near:
@@ -311,10 +337,85 @@ class ClimatePlanner:
             at, km = _located(state, home)
             zone = state.state if state is not None else None
             icon = self._zone_icon(zone)
-            self.where.feed(person, km, at or local, seen=_seen(state), zone=zone,
-                            kind=place_kind(zone, icon))
+            point = _point(state) if zone == "not_home" else None
+            stop = self.places.stop_of(person)
+            stop.feed(point, local)
+            kind = place_kind(zone, icon)
+            if stop.poi is not None:
+                kind = stop.poi.kind
+            self.where.feed(person, km, at or local, seen=_seen(state), zone=zone, kind=kind)
             if km is not None and self.where.wants_route(person, local):
                 self._ask_route(person, state, home, local)
+            if stop.due(local):
+                self._look_up(stop)
+        self._expect(local, home)
+
+    def _look_up(self, stop: Any) -> None:
+        """A stop outside the zones: what is there (cached by ~100 m)."""
+        stop.looked_up = True
+        anchor = stop.anchor
+        known = self.places.known(anchor)
+        if known is not False:
+            stop.poi = known
+            return
+        key = entry_value(self.entry, CONF_WOOSMAP_KEY)
+        if not key:
+            return
+
+        async def ask() -> None:
+            found = await nearest_poi(async_get_clientsession(self.hass), key, anchor)
+            poi = None if found is None else Poi(found[0], poi_kind(found[1]))
+            self.places.remember(anchor, poi)
+            if stop.anchor == anchor:
+                stop.poi = poi
+            await self._store.async_save(self._as_dict())
+
+        self.hass.async_create_background_task(ask(), f"{DOMAIN} lieu")
+
+    def _activities(self) -> list[Activity]:
+        found = []
+        for event in self._activity_events:
+            point = self.places.addresses.get(event["location"])
+            if point is not None:
+                found.append(Activity(event["summary"], event["start"], event["end"], point,
+                                      event["location"]))
+        return found
+
+    def _expect(self, local: datetime, home: tuple[float, float]) -> None:
+        """Someone at an activity under way: back at its end plus the drive."""
+        activities = self._activities()
+        due, self.activity = [], {}
+        for person in entry_value(self.entry, CONF_PEOPLE, []) or []:
+            point = _point(self._read.state_of(person))
+            activity = activity_at(activities, point, local) if point else None
+            if activity is None:
+                continue
+            self.activity[person] = activity.name
+            drive = self._drives.get(activity.address)
+            if drive is None:
+                self._ask_drive(activity.address, activity.point, home)
+            due.append(back_from(activity, None if drive is None else timedelta(seconds=drive),
+                                 distance_km(activity.point, home)))
+        self.expected = min(due) if due else None
+
+    def _ask_drive(self, address: str, point: tuple[float, float],
+                   home: tuple[float, float]) -> None:
+        key = entry_value(self.entry, CONF_WOOSMAP_KEY)
+        if not key or address in self._routes:
+            return
+        self._routes.add(address)
+
+        async def ask() -> None:
+            try:
+                seconds = await route_seconds(async_get_clientsession(self.hass), key,
+                                              point, home)
+                if seconds is not None:
+                    self._drives[address] = seconds
+                    await self._store.async_save(self._as_dict())
+            finally:
+                self._routes.discard(address)
+
+        self.hass.async_create_background_task(ask(), f"{DOMAIN} trajet activité")
 
     def _zone_icon(self, zone: str | None) -> str | None:
         if zone in (None, "home", "not_home"):
@@ -368,6 +469,7 @@ class ClimatePlanner:
                 spans += await self._events_of(calendar, start, now + CALENDAR_AHEAD,
                                                cowork_only=key == CONF_COWORK)
             self._events[key] = tuple(spans)
+        await self._read_activities(start, now)
         if calendar := self._read.entity(CONF_TRIP_CALENDAR):
             events = await self._fetch(calendar, start, now + TRIP_AHEAD)
             if events is None:
@@ -379,6 +481,28 @@ class ClimatePlanner:
             if trip != self.trip:
                 self.trip = trip
                 await self._store.async_save(self._as_dict())
+
+    async def _read_activities(self, start: datetime, now: datetime) -> None:
+        """Events with an address (sport, family): where and when; each new
+        address geocoded once."""
+        events: list[dict[str, Any]] = []
+        for calendar in entry_value(self.entry, CONF_PLACE_CALENDARS, []) or []:
+            for event in await self._fetch(calendar, start, now + CALENDAR_AHEAD) or []:
+                begin, finish = _when(event.get("start")), _when(event.get("end"))
+                location = " ".join(str(event.get("location") or "").split())
+                if begin is None or finish is None or not location:
+                    continue
+                events.append({"summary": str(event.get("summary") or ""), "start": begin,
+                               "end": finish, "location": location})
+        self._activity_events = events
+        key = entry_value(self.entry, CONF_WOOSMAP_KEY)
+        new = {e["location"] for e in events} - set(self.places.addresses)
+        if not key or not new:
+            return
+        session = async_get_clientsession(self.hass)
+        for address in sorted(new):
+            self.places.addresses[address] = await geocode(session, key, address)
+        await self._store.async_save(self._as_dict())
 
     async def _fetch(self, calendar: str, start: datetime, end: datetime
                      ) -> list[dict[str, Any]] | None:
@@ -479,6 +603,13 @@ def _located(state: Any, home: tuple[float, float]) -> tuple[datetime | None, fl
     if lat is None or lon is None:
         return None, None
     return at, distance_km((float(lat), float(lon)), home)
+
+
+def _point(state: Any) -> tuple[float, float] | None:
+    if state is None:
+        return None
+    lat, lon = state.attributes.get("latitude"), state.attributes.get("longitude")
+    return None if lat is None or lon is None else (float(lat), float(lon))
 
 
 def _seen(state: Any) -> datetime | None:

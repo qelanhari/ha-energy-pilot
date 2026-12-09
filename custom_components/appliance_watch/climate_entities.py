@@ -143,6 +143,13 @@ class VacationSensor(ClimateEntity, BinarySensorEntity):
                 "loin": planner.far,
                 "proche": planner.near,
                 "localisation": planner.where.band,
+                "lieux": {person.split(".")[-1]: {
+                    "lieu": stop.poi.name if stop.poi else None,
+                    "type": stop.poi.kind if stop.poi else None,
+                    "activite": planner.activity.get(person)}
+                    for person, stop in planner.places.stops.items()},
+                "retour_activite": (f"{planner.expected:%H:%M}"
+                                    if planner.expected else None),
                 "plus_proche_km": (round(km, 1) if (km := planner.where.nearest_km(
                     dt_util.now())) is not None else None),
                 "arrivee_estimee": (f"{arriving:%H:%M}" if (arriving := planner.where.arriving(

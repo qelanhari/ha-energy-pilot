@@ -154,6 +154,7 @@ CONF_TRIP_CALENDAR: Final = "trip_calendar"
 CONF_SALON_WINDOWS: Final = "salon_windows"
 CONF_PEOPLE: Final = "people_entities"
 CONF_WOOSMAP_KEY: Final = "woosmap_key"
+CONF_PLACE_CALENDARS: Final = "place_calendars"
 
 # Detection knobs surfaced in the Options flow. Their defaults live in the
 # logic dataclasses; see README.md for the traces they were measured from.

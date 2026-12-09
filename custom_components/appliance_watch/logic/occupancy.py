@@ -130,6 +130,7 @@ class HouseInputs:
     # Someone located close to home: "course" (a known errand place) or
     # "ailleurs" (somewhere unknown); None otherwise.
     near: str | None = None
+    expected: datetime | None = None  # someone at an activity: back at its end
 
 
 def cleaning_morning(at: datetime, settings: HouseSettings) -> bool:
@@ -236,7 +237,7 @@ class Occupancy:
     def _announced_return(self) -> datetime | None:
         """While the house is empty: the first time someone is due back."""
         now, arriving = self.now, self.inputs.arriving
-        due = [arriving] if arriving is not None else []
+        due = [when for when in (arriving, self.inputs.expected) if when is not None]
         trip = [span.end for span in self.inputs.trips if span.covers(now)]
         if trip:
             return min([max(trip), *due])

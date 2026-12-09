@@ -166,7 +166,8 @@
           "trip_calendar": "Calendrier des vacances (« Vacances … » sur la journée entière)",
           "salon_windows": "Fenêtres en plus pour le salon (pièce ouverte)",
           "people_entities": "Personnes localisées (iCloud)",
-          "woosmap_key": "Clé privée Woosmap (temps de trajet)"
+          "woosmap_key": "Clé privée Woosmap (temps de trajet)",
+          "place_calendars": "Calendriers des activités (adresse dans l’événement)"
         }
       }
     }
