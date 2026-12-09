@@ -15,6 +15,7 @@ from logic.day_heat import (  # noqa: E402
     SunSteadiness,
     covers_the_peak,
     decide,
+    fills_today,
     need_kwh,
     planned_start,
     short_run,
@@ -497,3 +498,39 @@ def test_a_tank_at_target_still_drawing_is_left_to_finish(nearly, thr):
 def test_a_top_up_waits_for_its_window_like_any_start(nearly, thr):
     decision = decide(replace(nearly, now=at(11)), thr, WAIT, boosted(), sky(400.0))
     assert not decision.boost_mode_on and "15:30" in decision.reason
+
+
+# ------------------------------------------- earliest when the battery won't fill
+
+
+def test_a_winter_day_starts_at_the_first_window_the_sun_carries(cold, thr):
+    """9 Dec 2026: the sun could not fill the battery; planned 14:45, it ended
+    on the battery. The first window the sun carries alone is taken."""
+    coming = sky(400.0, h12=900.0, h13=900.0, h14=900.0, h15=900.0, h16=900.0)
+    winter = heat(sun_steady=True, usable_kwh=3.0, capacity_kwh=12.9)
+    decision = decide(cold, thr, WAIT, winter, coming)
+    assert not decision.signal_switch_on and "soleil seul attendu vers 12:00" in decision.reason
+
+
+def test_a_winter_day_starts_now_when_the_sun_carries_now(due, thr):
+    now_on = sky(900.0)
+    winter = heat(sun_steady=True, usable_kwh=3.0, capacity_kwh=12.9)
+    assert decide(replace(due, now=at(10)), thr, SUN, winter, now_on) is SUN
+
+
+def test_a_battery_the_sun_will_fill_still_stores_first(cold, thr):
+    coming = sky(400.0, h12=900.0, h13=900.0, h14=900.0, h15=900.0, h16=900.0)
+    nearly = heat(sun_steady=True, usable_kwh=12.0, capacity_kwh=12.9)
+    decision = decide(cold, thr, WAIT, nearly, coming)
+    assert "soleil seul attendu vers 13:00" in decision.reason
+
+
+def test_fills_today_unknown_without_the_battery_room():
+    assert fills_today(sky(900.0), at(10), heat(capacity_kwh=None), 2.0) is None
+
+
+def test_fills_today_counts_only_the_hours_in_surplus():
+    deficit_evening = sky(1000.0, hours=range(10, 14))  # 4 kWh spare, then nothing
+    assert (fills_today(deficit_evening, at(10), heat(usable_kwh=0.0, capacity_kwh=3.0), 0.5),
+            fills_today(deficit_evening, at(10), heat(usable_kwh=0.0, capacity_kwh=4.0), 0.5)) \
+        == (True, False)

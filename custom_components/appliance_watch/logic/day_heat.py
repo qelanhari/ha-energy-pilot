@@ -23,9 +23,15 @@ before the night's reserve:
 * **At the best of the sun, not at its first glimmer.** A surplus that has
   just crossed the heater's draw at 11:18 (6 Dec 2026) is a cloud away from
   a deficit the battery pays. While the sky is not lagging its forecast, a
-  start waits for the latest window in which the sun alone carries the whole
-  run and still ends half an hour before the deadline; if the curve shows
-  none, for the window that nets the most. This holds for the brain's own
+  start waits for a window in which the sun alone carries the whole run and
+  still ends half an hour before the deadline: the **latest** one when the
+  day's sun will fill the battery anyway (the battery stores first, the
+  heater takes what would leave for the grid), the **earliest** one when it
+  will not — a winter's day, where the order changes nothing to the sun
+  caught but a late start ends on the battery as the sun fades (9 Dec 2026:
+  planned 14:45, sun 1.65 kW from 12:30, battery at 49 % by 16:00). If the
+  curve shows no such window, the one that nets the most, the battery
+  making up the rest. This holds for the brain's own
   start on a measured surplus too. A full battery starts at once.
 * **Short cycles on the boost.** The signal commits the Atlantic to two
   hours; its boost heats with no signal and stops within minutes of being
@@ -242,13 +248,34 @@ def _tracking(ctx: DayHeat) -> bool:
     return ctx.sun_ratio is None or ctx.sun_ratio >= STEADY_MIN_RATIO
 
 
+# The day's sun is counted until this hour.
+SUN_END = time(19)
+
+
+def fills_today(sky: Sky, now: datetime, ctx: DayHeat, heat_kwh: float,
+                scale: float = 1.0) -> bool | None:
+    """Whether the sun left today, less the heat, tops the battery up to
+    100 %; None when the battery's room is unknown."""
+    if ctx.usable_kwh is None or ctx.capacity_kwh is None:
+        return None
+    room = max(0.0, ctx.capacity_kwh - ctx.usable_kwh)
+    spare, at = 0.0, now
+    end = now.replace(hour=SUN_END.hour, minute=0, second=0, microsecond=0)
+    while at < end:
+        stop = min(at.replace(minute=0, second=0, microsecond=0) + timedelta(hours=1), end)
+        spare += max(0.0, _net_w(sky, at, scale)) * (stop - at).total_seconds() / 3600 / 1000
+        at = stop
+    return spare - heat_kwh >= room
+
+
 def planned_start(sky: Sky, now: datetime, run: timedelta, deadline: datetime,
-                  thr: water_load.Thresholds, scale: float = 1.0
+                  thr: water_load.Thresholds, scale: float = 1.0, *, earliest: bool = False
                   ) -> tuple[datetime, bool] | None:
     """When to start, and whether the sun alone carries the run from there.
 
-    The latest start whose every hour nets the heater's draw; failing that,
-    the one that nets the most (the latest of equals). None when no run ends
+    A start whose every hour nets the heater's draw — the latest, or the
+    ``earliest`` when the battery will not fill anyway; failing that, the one
+    that nets the most (the latest of equals). None when no run ends
     ``PLAN_MARGIN`` before the deadline.
     """
     # Now, then every quarter of the clock: a start that does not drift with
@@ -262,7 +289,7 @@ def planned_start(sky: Sky, now: datetime, run: timedelta, deadline: datetime,
         return None
     alone = [at for at in starts if _carries(sky, at, run, thr, scale)]
     if alone:
-        return alone[-1], True
+        return (alone[0] if earliest else alone[-1]), True
     return max(starts, key=lambda at: (round(net_kwh(sky, at, at + run, scale), 2), at)), False
 
 
@@ -271,7 +298,11 @@ def _too_early(i: water_load.Inputs, thr: water_load.Thresholds, ctx: DayHeat,
     """A wait while a better window is coming; None when now is the time."""
     if ctx.full or sky is None or not _tracking(ctx):
         return None
-    plan = planned_start(sky, i.now, run, _deadline(i.now, ctx.deadline), thr, _scale(ctx))
+    scale = _scale(ctx)
+    heat = (thr.heater_nominal_w / 1000) * run.total_seconds() / 3600
+    earliest = fills_today(sky, i.now, ctx, heat, scale) is False
+    plan = planned_start(sky, i.now, run, _deadline(i.now, ctx.deadline), thr, scale,
+                         earliest=earliest)
     if plan is None or plan[0] - i.now <= PLAN_SLACK:
         return None
     best, alone = plan

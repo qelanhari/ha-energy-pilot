@@ -431,9 +431,13 @@ The evening's hot water comes before the night's reserve.
 
 1. *At the best of the sun.* While the sky is not lagging its forecast
    (≥ 70 % of the bias-corrected curve, or not watched yet), a start waits
-   for the **latest** quarter-hour from which the sun alone carries the whole
-   cycle and still ends by 16:30; if the curve shows none, for the start that
-   nets the most. Until then the battery stores. This holds for the brain's
+   for a quarter-hour from which the sun alone carries the whole cycle and
+   still ends by 16:30: the **latest** when the day's spare sun, less the
+   heat, fills the battery anyway (until then it stores), the **earliest**
+   when it will not — a winter day, where a late start ends on the battery as
+   the sun fades (9 Dec 2026: planned 14:45, started 14:01 after a restart,
+   battery at 49 % by 16:00; from 12:30 the sun carried it alone). If the
+   curve shows no such window, the start that nets the most. This holds for the brain's
    own start on a measured surplus too: on 6 Dec 2026 it closed the contactor
    at 11:18 on a surplus that had just crossed 850 W. A full battery (at its
    ceiling) has nothing to store and is not made to wait; a lagging sky is
