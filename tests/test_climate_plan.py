@@ -5,8 +5,8 @@ from __future__ import annotations
 from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
 
-from custom_components.appliance_watch.logic.clim_watch import ClimWatch
-from custom_components.appliance_watch.logic.climate_plan import (
+from logic.clim_watch import ClimWatch
+from logic.climate_plan import (
     BUREAU,
     KIDS,
     PARENTS,
@@ -17,7 +17,7 @@ from custom_components.appliance_watch.logic.climate_plan import (
     plan_house,
     trajectory_pct,
 )
-from custom_components.appliance_watch.logic.occupancy import (
+from logic.occupancy import (
     HouseInputs,
     HouseSettings,
     Occupancy,
