@@ -381,6 +381,8 @@ def decide(i: water_load.Inputs, thr: water_load.Thresholds, brain: water_load.D
         return _short_running(i, thr)
     if ctx is None or i.mode != water_load.MODE_AUTO or i.is_hc:
         return brain
+    if i.boost_by_hand and not i.signal_currently_on:
+        return brain  # the owner's boost heats on its own: no cycle on top (12/12)
     if maybe_rouge(i.tempo_color):
         if not is_rouge(i.tempo_color) or sky is None:
             return brain

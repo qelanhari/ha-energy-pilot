@@ -144,6 +144,14 @@ def test_never_off_peak_nor_in_a_manual_mode(cold, thr):
     assert decide(manual, thr, WAIT, heat(), sky(400.0)) is WAIT
 
 
+def test_12_12_a_boost_started_by_hand_gets_no_cycle_on_top(due, thr):
+    # 12/12: a boost for a bath at 10:43, then sun and battery started the
+    # signal at 11:45 on top of it.
+    by_hand = replace(due, boost_by_hand=True, boost_currently_on=True)
+    brain = water_load.Decision(False, True, "boost manuel en cours", "boost")
+    assert decide(by_hand, thr, brain, heat(), sky(400.0)) is brain
+
+
 def test_a_machine_still_to_heat_comes_first(cold, thr):
     decision = decide(cold, thr, WAIT, heat(), sky(400.0), reserve_w=1980.0)
     assert not decision.signal_switch_on and "machine" in decision.reason
