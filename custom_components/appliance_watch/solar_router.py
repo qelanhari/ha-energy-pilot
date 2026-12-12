@@ -358,8 +358,8 @@ class SolarRouter:
             hours_to_morning=_hours_until(local, MORNING_DEADLINE),
             expected_usage_kwh=usage, capacity_l=TANK_CAPACITY_L)
         contactor_on = self._is_on(CONF_CONTACTOR) is True
-        boost = (self._float(CONF_BOOST) or 0.0) > 0.5 or (
-            contactor_on and memory.boost_requested)
+        boost_running = (self._float(CONF_BOOST) or 0.0) > 0.5
+        boost = boost_running or (contactor_on and memory.boost_requested)
         abundant = water_load.abundant_surplus_for_boost(smoothed, heater_w, thr)
         usable_hold, usable_tomorrow = self._solar_usable(local, heater_w + yielded_w - smoothed)
         midnight = local.replace(hour=0, minute=0, second=0, microsecond=0)
@@ -385,6 +385,7 @@ class SolarRouter:
             energy_needed_kwh=needed, cycle=memory.cycle,
             signal_on_at=memory.signal_on_at, signal_currently_on=contactor_on,
             boost_currently_on=boost, boosts_today=memory.boosts_today,
+            boost_by_hand=boost_running and not memory.boost_requested,
             abundant_surplus_minutes=memory.abundant_minutes(local, abundant),
             boost_until=memory.boost_until,
             grid_import_w=grid_raw, hc_deferred=memory.hc_deferred,

@@ -49,6 +49,17 @@ class TestManual:
                            signal_on_at=base_inputs.now), thr)
         assert (d.signal_switch_on, d.boost_mode_on) == (True, True)
 
+    def test_boost_by_hand_is_shown_and_left_alone(self, base_inputs, thr):
+        """A boost the router did not start: no solar cycle stacked on it."""
+        d = decide(replace(base_inputs, is_hc=False, boost_currently_on=True,
+                           boost_by_hand=True, grid_smooth_w=-3000.0), thr)
+        assert (d.signal_switch_on, d.boost_mode_on, d.action) == (False, True, "boost")
+
+    def test_boost_by_hand_leaves_the_night_checkpoints(self, base_inputs, thr):
+        d = decide(replace(base_inputs, is_hc=True, boost_currently_on=True,
+                           boost_by_hand=True), thr)
+        assert "boost manuel" not in d.reason
+
     def test_hc_only_off_in_hp(self, base_inputs, thr):
         d = decide(
             replace(base_inputs, mode=MODE_HC_ONLY, is_hc=False, energy_needed_kwh=2.0),

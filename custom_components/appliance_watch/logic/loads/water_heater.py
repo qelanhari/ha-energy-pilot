@@ -89,6 +89,7 @@ class Inputs:
     signal_currently_on: bool = False         # observed contactor state
     boost_currently_on: bool = False          # observed appliance target == boost target
     boosts_today: int = 0                     # boost engagements since local midnight
+    boost_by_hand: bool = False               # a boost running that the router did not start
     abundant_surplus_minutes: float = 0.0     # how long boost-level surplus has held
     # ROUTEUR: read off the hourly curve (see logic.solar_curve), net of what
     # the house draws each hour. None without a curve: the totals above decide.
@@ -690,6 +691,13 @@ def _decide_impl(i: Inputs, thr: Thresholds) -> Decision:
         # is left as it is rather than closed for two hours on the grid.
         return Decision(i.signal_currently_on, True,
                         "manual=boost · boost seul, signal inchangé", "boost")
+    # ROUTEUR: a boost started by hand (switch, app, button) heats on its own
+    # by day: shown as such, and no solar cycle is stacked on it (12/12).
+    # Off-peak checkpoints still run: the boost may end before the night.
+    if i.boost_by_hand and not i.signal_currently_on and not i.is_hc:
+        return Decision(False, True,
+                        "boost manuel en cours · l'Atlantic chauffe seul, "
+                        "le routeur n'y touche pas", "boost")
 
     # 1b. Universal "tank is essentially full + appliance has self-stopped"
     # gate. The appliance's middle probe is at (or past) target and it

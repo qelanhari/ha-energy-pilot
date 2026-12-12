@@ -174,16 +174,12 @@ def bedroom_want(at: datetime, occ: Occupancy, kids: bool,
     settings = occ.settings
     if occ.absence(at, STEP) >= timedelta(hours=settings.long_absence_h):
         return Want(settings.bedroom_floor_c, "absence longue")
-    day = at.date()
     if kids:
         return _kids_room(at, occ, morning)
     if _night(at, occ, morning):
         return Want(settings.bedroom_c, "nuit")
-    if occ.workday(day):
-        return Want(settings.bedroom_floor_c, "journée")
-    if not occ.home(at):
-        return Want(settings.bedroom_floor_c, "maison vide")
-    return Want(settings.bedroom_c, "week-end")
+    # The parents' room is only lived in at night, weekends included (12/12).
+    return Want(settings.bedroom_floor_c, "journée")
 
 
 def morning_end(day: date, occ: Occupancy, morning: dict[date, datetime] | None) -> datetime:

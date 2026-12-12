@@ -149,6 +149,14 @@ def test_bedrooms_night_ends_with_an_earlier_wake() -> None:
             target(plans["parents"], at(TUESDAY, 4, 30))) == (19, 16)
 
 
+def test_parents_room_unheated_on_a_weekend_day() -> None:
+    """Lived in only at night, weekends included: floor by day, 19 °C from 17:00."""
+    saturday = datetime(2026, 12, 12, tzinfo=TZ)
+    plans = plan(at(saturday, 1))
+    assert (target(plans["parents"], at(saturday, 11)),
+            target(plans["parents"], at(saturday, 18))) == (16, 19)
+
+
 # -------------------------------------------------------------------- bureau
 
 
