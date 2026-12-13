@@ -14,6 +14,7 @@ mid-cycle inherits the two-hour hold and the v3 session as they are.
 from __future__ import annotations
 
 import logging
+from collections import deque
 from dataclasses import dataclass, replace
 from datetime import datetime, time, timedelta
 from typing import Any
@@ -87,6 +88,11 @@ TANK_CAPACITY_L = 270
 # The boost is a number of days on the Atlantic; one spans any cycle and
 # expires on its own if Home Assistant goes down.
 BOOST_DAYS = 1.0
+# Our boost is not cut again this soon after we set it: two ticks a second
+# apart, the contactor not read back yet, decided on then off (13/12, 2 s).
+BOOST_MIN_KEPT = timedelta(minutes=2)
+# The house's draw is averaged over this long: an oven's thermostat cycles.
+HOUSE_WINDOW = timedelta(minutes=10)
 SAVE_DELAY_S = 30
 
 
@@ -119,6 +125,7 @@ class SolarRouter:
         # "name: watts" per cycle reserved on the last tick, for display.
         self.running_reserves: list[str] = []
         self._started = dt_util.utcnow()
+        self._house_window: deque[tuple[datetime, float]] = deque()
         # Set by the clim planner before each tick: away on holiday, and the
         # tank middle the cleaner needs this morning (None: not her day).
         self.vacation = False
@@ -279,7 +286,8 @@ class SolarRouter:
         # The pump's watts are the heater's by priority, over the hold too.
         yielded = pump_yield_w(pool, self.pool_thresholds()) if powered else 0.0
         water = replace(self._water_inputs(local, grid, smoothed, yielded),
-                        battery_full=battery.full)
+                        battery_full=battery.full,
+                        house_now_w=self._house_mean(now, house))
         self._observe(now, water, pool)
         self.snapshot = Snapshot(water=water, pool=pool, pool_powered=powered)
         self.allocation = route(smoothed, water, self.water_thresholds(),
@@ -300,6 +308,17 @@ class SolarRouter:
             if powered:
                 await self._drive_pool(now, pool, self.allocation.pool, make_way=make_way)
         self._save()
+
+    def _house_mean(self, now: datetime, house_w: float | None) -> float | None:
+        """The house's draw over ``HOUSE_WINDOW``; None on a gap."""
+        window = self._house_window
+        if house_w is None:
+            window.clear()
+            return None
+        window.append((now, house_w))
+        while now - window[0][0] > HOUSE_WINDOW:
+            window.popleft()
+        return sum(watts for _, watts in window) / len(window)
 
     def _house_without_loads(self, grid_w: float, speed: int) -> float | None:
         """Without a whole-house meter: the house less the heater and the pump."""
@@ -358,6 +377,9 @@ class SolarRouter:
             hours_to_morning=_hours_until(local, MORNING_DEADLINE),
             expected_usage_kwh=usage, capacity_l=TANK_CAPACITY_L)
         contactor_on = self._is_on(CONF_CONTACTOR) is True
+        if memory.boost_observed(local.date(), self._float(CONF_BOOST)):
+            _LOGGER.info("Routeur : boost coupé par quelqu'un d'autre — "
+                         "plus de chauffe de jour aujourd'hui")
         boost_running = (self._float(CONF_BOOST) or 0.0) > 0.5
         boost = boost_running or (contactor_on and memory.boost_requested)
         abundant = water_load.abundant_surplus_for_boost(smoothed, heater_w, thr)
@@ -391,6 +413,7 @@ class SolarRouter:
             grid_import_w=grid_raw, hc_deferred=memory.hc_deferred,
             hc_rearm=memory.hc_rearm,
             vacation=self.vacation, cleaning_floor_c=self.cleaning_floor_c,
+            day_heat_refused=memory.refused_on == local.date(),
         )
 
     def _pool_inputs(self, now: datetime, smoothed: float, speed: int,
@@ -463,6 +486,8 @@ class SolarRouter:
                 return  # someone else's boost already heats: not ours to own
             if not memory.boost_requested:
                 memory.boosts_today += 1
+                memory.boost_seen_on = False
+                memory.boost_set_at = dt_util.utcnow()
             memory.boost_requested = True
             if not running:
                 await self._call("number", "set_value",
@@ -471,6 +496,9 @@ class SolarRouter:
             return
         if not memory.boost_requested:
             return
+        if (memory.boost_set_at is not None
+                and dt_util.utcnow() - memory.boost_set_at < BOOST_MIN_KEPT):
+            return  # decided at the start, kept: never on then off within seconds
         if current is None and dt_util.utcnow() - self._started < BOOST_UNREAD_KEPT:
             # Unread (Overkiz still loading): ours is kept, to cancel once read.
             # Not for ever: after a long outage, a boost read back may be the

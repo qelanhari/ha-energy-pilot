@@ -60,7 +60,10 @@ grid. A cycle already on goes on only while the evening stays covered
 until 22:00 (`covers_the_peak`). An unread colour is not Rouge known:
 nothing starts.
 
-Never while a machine still has to heat: its draw is not in the sum.
+Never while a machine still has to heat: its draw is not in the sum. Nor
+while the house draws well above its usual hour (an oven, 13 Dec 2026: the
+curve counts the house's habits, not what it draws now). And a boost of
+ours cut by someone else is the owner's answer: no other day heat that day.
 """
 
 from __future__ import annotations
@@ -107,6 +110,9 @@ BOOST_DRAW_W: float = 1000.0
 SAFETY: float = 1.1
 # A cycle kept going on the battery stops when this little is left.
 RESERVE_KWH: float = 0.3
+# The house drawing this much above its usual hour runs something big (an
+# oven cycles 0-3 kW: 13 Dec 2026): no battery-assisted start meanwhile.
+UNPLANNED_W: float = 1000.0
 
 # The panels "track the forecast" when, over the window, they gave at least
 # this share of the curve and did not swing more than this around their mean.
@@ -383,6 +389,8 @@ def decide(i: water_load.Inputs, thr: water_load.Thresholds, brain: water_load.D
         return brain
     if i.boost_by_hand and not i.signal_currently_on:
         return brain  # the owner's boost heats on its own: no cycle on top (12/12)
+    if i.day_heat_refused and not i.signal_currently_on and brain.action != "hard_floor":
+        return _wait("boost coupé à la main — plus de chauffe de jour aujourd'hui")
     if maybe_rouge(i.tempo_color):
         if not is_rouge(i.tempo_color) or sky is None:
             return brain
@@ -428,6 +436,10 @@ def _assisted_start(i: water_load.Inputs, thr: water_load.Thresholds,
                      f"({hours:.1f} h) — heures creuses")
     if reserve_w > 0:
         return _wait("une machine doit encore chauffer — pas d'appoint batterie")
+    extra = unplanned_w(i, sky)
+    if extra >= UNPLANNED_W:
+        return _wait(f"la maison tire {extra:.0f} W de plus que d'habitude "
+                     "(four, plaques ?) — pas d'appoint batterie")
     short, run = lever
     early = _too_early(i, thr, ctx, sky, run, BOOST_DRAW_W if short else None)
     if early is not None:
@@ -444,6 +456,14 @@ def _assisted_start(i: water_load.Inputs, thr: water_load.Thresholds,
         return _short(i, run, how)
     return water_load.Decision(True, False, f"{how}, fin vers {i.now + run:%H:%M}",
                                "heat_solar")
+
+
+def unplanned_w(i: water_load.Inputs, sky: Sky) -> float:
+    """What the house draws now above its usual hour, rounded; 0 unread."""
+    if i.house_now_w is None:
+        return 0.0
+    extra = i.house_now_w - sky.house_w[i.now.hour]
+    return max(0.0, round(extra / water_load.REASON_STEP_W) * water_load.REASON_STEP_W)
 
 
 def _keep_going(i: water_load.Inputs, thr: water_load.Thresholds,

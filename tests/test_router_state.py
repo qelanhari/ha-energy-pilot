@@ -82,6 +82,29 @@ def test_falling_contactor_releases_the_hold_but_remembers_our_boost():
     assert (memory.water.signal_on_at, memory.water.boost_requested) == (None, True)
 
 
+def test_13_12_our_boost_cut_by_someone_else_is_dropped_for_the_day():
+    memory = RouterMemory()
+    memory.water.boost_requested, memory.water.boost_until = True, T0
+    today = T0.date()
+    assert not memory.water.boost_observed(today, 1.0)      # read back on
+    assert memory.water.boost_observed(today, 0.0)          # then cut
+    assert (memory.water.boost_requested, memory.water.boost_until,
+            memory.water.refused_on) == (False, None, today)
+
+
+def test_our_boost_not_read_back_yet_is_not_a_cut():
+    memory = RouterMemory()
+    memory.water.boost_requested = True
+    assert not memory.water.boost_observed(T0.date(), 0.0)
+    assert memory.water.boost_requested
+
+
+def test_the_refused_day_survives_a_restart():
+    memory = RouterMemory()
+    memory.water.refused_on = T0.date()
+    assert from_dict(as_dict(memory)).water.refused_on == T0.date()
+
+
 def test_heater_energy_is_booked_by_source():
     memory = RouterMemory()
     memory.water.meter(1000.0, -500.0, 650.0, "Bleu", False)

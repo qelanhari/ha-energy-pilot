@@ -81,6 +81,12 @@ class WaterMemory:
     last_switch_change_at: datetime | None = None
     switch_was_on: bool = False
     boost_requested: bool = False
+    # Our boost, read back on at least once: off after that, someone cut it.
+    boost_seen_on: bool = False
+    # When we last turned our boost on: not cut again right after (13/12).
+    boost_set_at: datetime | None = None
+    # The day someone cut our boost: no other day heat that day (13/12).
+    refused_on: date | None = None
     # End of the short boost cycle under way, decided once at its start.
     boost_until: datetime | None = None
     # A night start held back by the subscription; the night decision behind
@@ -131,6 +137,25 @@ class WaterMemory:
         if self.abundant_since is None:
             self.abundant_since = now
         return (now - self.abundant_since).total_seconds() / 60.0
+
+    def boost_observed(self, today: date, value: float | None) -> bool:
+        """Follow our boost as read back; True when someone else just cut it.
+
+        13 Dec 2026: cut three times by hand during a short cycle, it was set
+        again within seconds each time. A cut is the owner's answer: the
+        cycle is dropped, and no day heat starts again that day.
+        """
+        if not self.boost_requested or value is None:
+            return False
+        if value > 0.5:
+            self.boost_seen_on = True
+            return False
+        if not self.boost_seen_on:
+            return False  # not read back on yet: our own write in flight
+        self.boost_requested = self.boost_seen_on = False
+        self.boost_until = None
+        self.refused_on = today
+        return True
 
     def contactor_observed(self, now: datetime, on: bool, hold_min: float) -> None:
         """A change we did not make: a night cycle cut inside its hold is
@@ -321,6 +346,7 @@ def as_dict(memory: RouterMemory) -> dict[str, Any]:
             "switch_was_on": water.switch_was_on,
             "boost_requested": water.boost_requested,
             "boost_until": _iso(water.boost_until),
+            "refused_on": _iso(water.refused_on),
             "boosts_today": water.boosts_today,
             "last_meter_wh": water.last_meter_wh,
             "day": _iso(water.day),
@@ -377,6 +403,7 @@ def from_dict(data: dict[str, Any] | None, now: datetime | None = None) -> Route
             switch_was_on=bool(water.get("switch_was_on", False)),
             boost_requested=bool(water.get("boost_requested", False)),
             boost_until=_when(water.get("boost_until")),
+            refused_on=_day(water.get("refused_on")),
             boosts_today=int(water.get("boosts_today", 0)),
             last_meter_wh=water.get("last_meter_wh"),
             day=_day(water.get("day")),

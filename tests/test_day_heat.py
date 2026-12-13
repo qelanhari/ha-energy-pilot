@@ -144,6 +144,29 @@ def test_never_off_peak_nor_in_a_manual_mode(cold, thr):
     assert decide(manual, thr, WAIT, heat(), sky(400.0)) is WAIT
 
 
+def test_13_12_an_oven_on_holds_the_battery_assisted_start(due, thr):
+    # 13/12, 13:15: a short cycle on sun and battery while the oven drew 3 kW.
+    oven = replace(due, house_now_w=HOUSE_W + 1500.0)
+    decision = decide(oven, thr, WAIT, heat(), sky(400.0))
+    assert not decision.signal_switch_on and "1500 W de plus" in decision.reason
+
+
+def test_a_house_a_little_above_its_habit_still_starts(due, thr):
+    busy = replace(due, house_now_w=HOUSE_W + 600.0)
+    assert decide(busy, thr, WAIT, heat(), sky(400.0)).signal_switch_on
+
+
+def test_13_12_a_boost_cut_by_hand_ends_the_day_heat(due, thr):
+    refused = replace(due, day_heat_refused=True)
+    decision = decide(refused, thr, SUN, heat(), sky(400.0))
+    assert not decision.signal_switch_on and "coupé à la main" in decision.reason
+
+
+def test_a_refused_day_still_heats_off_peak(due, thr):
+    night = replace(due, day_heat_refused=True, is_hc=True)
+    assert decide(night, thr, SUN, heat(), sky(400.0)) is SUN
+
+
 def test_12_12_a_boost_started_by_hand_gets_no_cycle_on_top(due, thr):
     # 12/12: a boost for a bath at 10:43, then sun and battery started the
     # signal at 11:45 on top of it.

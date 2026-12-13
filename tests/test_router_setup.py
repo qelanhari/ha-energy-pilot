@@ -411,6 +411,21 @@ async def test_the_router_cancels_its_own_boost_after_its_cycle(hass, noon):
     assert [c.data["value"] for c in set_value if c.data["entity_id"] == BOOST] == [0.0]
 
 
+async def test_13_12_a_boost_cut_by_hand_is_not_set_again(hass, noon):
+    sunny_noon(hass, export_w=0)
+    _, _, set_value = await mocked(hass)
+    entry = await setup_entry(hass, ROUTER)
+    router = hass.data[DOMAIN][entry.entry_id].router
+    await drive(hass, entry)
+    water = router.memory.water
+    water.boost_requested, water.boost_seen_on = True, True   # our short cycle
+    water.boost_until = dt_util.utcnow() + timedelta(hours=1)
+    hass.states.async_set(BOOST, "0")                           # cut by hand
+    await run(hass, noon, minutes=5)
+    assert [c for c in set_value if c.data["entity_id"] == BOOST] == []
+    assert water.refused_on == dt_util.now().date()
+
+
 async def test_a_skim_launched_by_hand_goes_straight_to_v3(hass, noon):
     sunny_noon(hass, export_w=2500)
     hass.states.async_set(MIDDLE, "54")

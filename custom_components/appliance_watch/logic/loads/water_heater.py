@@ -111,6 +111,11 @@ class Inputs:
     # ROUTEUR: the cleaner comes this morning: the tank middle she needs by
     # then, filled at the night checkpoints. None: not her morning.
     cleaning_floor_c: float | None = None
+    # ROUTEUR: someone cut the router's day boost today: no other day heat.
+    day_heat_refused: bool = False
+    # ROUTEUR: the house's draw less every named load, over the last minutes;
+    # None when it cannot be computed.
+    house_now_w: float | None = None
 
 
 @dataclass(frozen=True)
