@@ -19,6 +19,8 @@ in winter only, and holds the pump to the day's need
   machine still to heat and the heater idle, and only if what is left still
   covers the heat the tank is owed today *and* the house until 22:00
   (`day_heat.lasts_the_peak`). The pump never makes the house buy a peak hour.
+* **Filtered, the stir waiting: stop.** v1 adds nothing once the filtration
+  is done; the surplus goes to the battery until v2 can run (0.28.5).
 * **Otherwise, as before.** What the day did not run is topped up at the end
   of the off-peak window (the brain's `winter_top_up_due`).
 
@@ -158,9 +160,19 @@ def _owed(i: pool_load.Inputs, thr: pool_load.Thresholds, brain: pool_load.Decis
         reason = (f"hiver : {what} sur soleil + batterie ({owed_min(i, thr):.0f} min "
                   f"restantes, batterie {ctx.heat.usable_kwh:.1f} kWh)")
         return _run(i, brain, wanted, reason), replace(status, source=BATTERY)
+    if _stir_only(i, thr) and not ctx.full:
+        # v1 counts for nothing once filtered: the surplus goes to the battery.
+        reason = (f"hiver : filtration faite, brassage v{wanted} en attente "
+                  f"(batterie : {refusal}) — le surplus va à la batterie")
+        return _run(i, brain, 0, reason), replace(status, waiting=refusal)
     waiting = replace(brain, reason=f"{brain.reason} · batterie : {refusal}")
     return waiting, replace(status, waiting=refusal,
                             source=SOLAR if brain.target_speed else None)
+
+
+def _stir_only(i: pool_load.Inputs, thr: pool_load.Thresholds) -> bool:
+    """The filtration is done: only the stir, at v2 or more, is still owed."""
+    return i.filtered_today_min >= thr.winter_daily_minutes
 
 
 def decide(i: pool_load.Inputs, thr: pool_load.Thresholds, brain: pool_load.Decision,

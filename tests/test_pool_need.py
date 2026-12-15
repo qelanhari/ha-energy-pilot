@@ -195,6 +195,20 @@ def test_the_tank_s_due_is_set_aside_first():
     assert "chauffe-eau (2.3 kWh)" in status.waiting
 
 
+def test_filtered_with_the_stir_waiting_v1_does_not_eat_the_battery_charge():
+    # 15/12: 130 min filtered, 23 of 30 stirred, the heater heating: v1 all day.
+    i = pool(grid_w=-450.0, filtered=130.0, stirred=23.0)
+    decision, status = run(i, driven(heater_busy=True))
+    assert (decision.target_speed, status.source) == (0, None)
+    assert "chauffe-eau chauffe" in status.waiting
+
+
+def test_filtered_with_the_stir_waiting_a_full_battery_leaves_v1_running():
+    i = pool(grid_w=-450.0, filtered=130.0, stirred=23.0)
+    decision, _ = run(i, driven(heater_busy=True, full=True))
+    assert decision.target_speed >= 1
+
+
 def test_an_unread_tank_spares_nothing():
     _, status = run(pool(grid_w=50.0), driven(heater_kwh=None))
     assert "illisible" in status.waiting
