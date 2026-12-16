@@ -54,6 +54,12 @@ def place_kind(zone: str | None, icon: str | None) -> str:
     return ICON_KINDS.get(icon or "", ERRAND)
 
 
+def kind_while(kind: str, working: bool) -> str:
+    """At work by the calendar: work, wherever the phone says. A fix frozen
+    while driving (iCloud, 16/12) once made Chloé "on an errand" by a school."""
+    return WORK if working else kind
+
+
 @dataclass(frozen=True)
 class Fix:
     km: float

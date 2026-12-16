@@ -241,3 +241,13 @@ def test_somewhere_unknown_on_a_workday_nothing_is_held() -> None:
 
 def test_somewhere_unknown_on_a_saturday_is_held() -> None:
     assert occupancy(T0, near="ailleurs").home(T0) is True
+
+
+def test_a_work_event_makes_any_place_work():
+    from logic.whereabouts import ERRAND, WORK, kind_while
+    assert kind_while(ERRAND, True) == WORK
+
+
+def test_off_work_the_place_keeps_its_kind():
+    from logic.whereabouts import ERRAND, kind_while
+    assert kind_while(ERRAND, False) == ERRAND

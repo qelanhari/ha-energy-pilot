@@ -73,7 +73,7 @@ from .logic.climate_plan import (
 from .logic.occupancy import HouseInputs, HouseSettings, Occupancy, Span, cleaning_morning
 from .logic.tempo import is_rouge
 from .logic.vacation import Trip, current_or_next, trip_of
-from .logic.whereabouts import FAR, NEAR, Whereabouts, place_kind
+from .logic.whereabouts import FAR, NEAR, Whereabouts, kind_while, place_kind
 from .logic.places import Activity, Places, Poi, activity_at, back_from, poi_kind, zone_of
 from .woosmap import geocode, nearest_poi, route_seconds
 from .logic.zone_thermal import HEAT, ZONE_ACTION
@@ -343,12 +343,19 @@ class ClimatePlanner:
             kind = place_kind(zone, icon)
             if stop.poi is not None:
                 kind = stop.poi.kind
+            kind = kind_while(kind, self._working(person, local))
             self.where.feed(person, km, at or local, seen=_seen(state), zone=zone, kind=kind)
             if km is not None and self.where.wants_route(person, local):
                 self._ask_route(person, state, home, local)
             if stop.due(local):
                 self._look_up(stop)
         self._expect(local, home)
+
+    def _working(self, person: str, local: datetime) -> bool:
+        """Its work calendar covers now: cowork for me, Chloé's for the others."""
+        mine = person == entry_value(self.entry, CONF_ME)
+        spans = self._events.get(CONF_COWORK if mine else CONF_CHLOE_WORK, ())
+        return any(span.covers(local) for span in spans)
 
     def _look_up(self, stop: Any) -> None:
         """A stop outside the zones: what is there (cached by ~100 m)."""
