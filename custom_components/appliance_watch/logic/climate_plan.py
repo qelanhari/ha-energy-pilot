@@ -55,7 +55,8 @@ class Want:
     # Only if I am there (the bureau, projected).
     conditional: bool = False
     # What the room must have reached when this starts, if less than the
-    # target: the salon at 20 °C when the house gets up, 22 °C after.
+    # target: the salon at 20 °C when the house gets up, 21 °C for a
+    # return, 22 °C after.
     ready_c: float | None = None
     # Whether a rise is preheated (not the bureau: it starts when I am back).
     anticipate: bool = True
@@ -152,7 +153,8 @@ def salon_want(at: datetime, occ: Occupancy, energy: Energy) -> Want:
         return Want(settings.salon_evening_c, "soirée")
     if not occ.chloe_home(at) and not occ.kids_home(at):
         return Want(settings.salon_alone_c, "Chloé et les enfants dehors")
-    return Want(settings.salon_c, "confort")
+    return Want(settings.salon_c, "confort",
+                ready_c=settings.salon_c - settings.salon_arrival_cut_c)
 
 
 def bureau_want(at: datetime, occ: Occupancy) -> Want:

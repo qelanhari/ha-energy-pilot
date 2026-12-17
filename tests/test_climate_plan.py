@@ -183,6 +183,14 @@ def test_bureau_projected_is_conditional() -> None:
 # --------------------------------------------------------------------- salon
 
 
+def test_salon_return_preheats_to_21_only() -> None:
+    """Back at 16:30, the salon at 20 °C: 20 → 21 °C at 1.2 °C/h is 50 min
+    (+15), from 15:30, not from 14:45 as 22 °C would need."""
+    plans = plan(at(TUESDAY, 10), chloe_work=(work(TUESDAY, (8, 30), (16, 0)),))
+    assert (target(plans["salon"], at(TUESDAY, 15, 15)),
+            target(plans["salon"], at(TUESDAY, 15, 30))) == (20, 22)
+
+
 def test_salon_alone_at_home_holds_20() -> None:
     plans = plan(at(TUESDAY, 10), chloe_work=(work(TUESDAY, (8, 30), (16, 0)),))
     assert target(plans["salon"], at(TUESDAY, 10)) == 20

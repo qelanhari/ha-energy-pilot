@@ -440,6 +440,9 @@
       "salon_wake_c": {
         "name": "Salon au lever (au moins)"
       },
+      "salon_arrival_cut_c": {
+        "name": "Salon au retour : sous la consigne de"
+      },
       "salon_night_c": {
         "name": "Salon la nuit"
       },

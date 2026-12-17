@@ -440,6 +440,9 @@
       "salon_wake_c": {
         "name": "Living room when up (at least)"
       },
+      "salon_arrival_cut_c": {
+        "name": "Living room on return: below target by"
+      },
       "salon_night_c": {
         "name": "Living room at night"
       },

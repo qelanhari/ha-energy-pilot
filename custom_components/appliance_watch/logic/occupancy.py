@@ -62,6 +62,9 @@ class HouseSettings:
     long_absence_h: float = 6
     salon_c: float = 22
     salon_wake_c: float = 20
+    # A return is preheated to 1 °C under the salon's target, the rest once
+    # there: a full 22 °C meant 2 h 15 of heating an empty house (17/12).
+    salon_arrival_cut_c: float = 1
     bureau_c: float = 23
     bedroom_c: float = 19
     salon_alone_c: float = 20
