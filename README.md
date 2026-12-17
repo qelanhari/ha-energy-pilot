@@ -83,9 +83,12 @@ Two traps the traces revealed, both handled:
 
 ### Washer — as LG ThinQ reports it
 
-Nothing is inferred. A ThinQ status of `detecting`, `running`, `rinsing`,
-`spinning`… opens the cycle, `end` or `power_off` closes it. A `pause`, a
-`rinse_hold` or an `error` keeps it open: the drum is still full.
+Nothing is inferred. A ThinQ status of `running`, `rinsing`, `spinning`…
+opens the cycle, `end` or `power_off` closes it. A `pause`, a `rinse_hold` or
+an `error` keeps it open: the drum is still full. Weighing (`detecting`)
+alone opens nothing: a delayed start weighs too, then goes `reserved` — on
+12 Dec that read as a wash started and over within 45 s. The stage after it
+opens the cycle, dated from the weighing.
 
 - **The start is the machine's**, not the moment Home Assistant heard of it:
   predicted end minus programme length. That is what recovers it after a

@@ -44,6 +44,9 @@ PLAN_SLACK = timedelta(minutes=30)
 SEEN_START_SLACK = timedelta(minutes=10)
 # A cycle starts by weighing the load; reached from idle, the start was seen.
 # Any other stage straight from idle is a cycle the cloud reported late.
+# Weighing alone opens nothing: a delayed start weighs too, then waits
+# (« reserved », 12 Dec: a wash announced over 45 s later). The next stage
+# opens the cycle, dated from the weighing.
 FIRST_STAGE = "detecting"
 
 
@@ -73,6 +76,8 @@ class WasherFollower:
         self._dated = False
         # When the start was seen happening: weighing, straight from idle.
         self._seen_start: datetime | None = None
+        # Weighing seen from idle, no cycle open yet.
+        self._weighing: datetime | None = None
 
     @property
     def cycle(self) -> Cycle | None:
@@ -118,12 +123,18 @@ class WasherFollower:
         self._ends_at = reading.ends_at or self._ends_at
         self._total = reading.total or self._total
         active = reading.status in STAGES
+        if not active:
+            self._weighing = None
+        if active and self._cycle is None:
+            if reading.status == FIRST_STAGE:
+                if idle_before:
+                    self._weighing = at
+                return []
+            self._seen_start, self._weighing = self._weighing, None
+            self._stage = STAGES[reading.status]
+            return [self._start(at, reading)]
         if active:
             self._stage = STAGES[reading.status]
-        if active and self._cycle is None:
-            self._seen_start = (at if idle_before and reading.status == FIRST_STAGE
-                                else None)
-            return [self._start(at, reading)]
         if active and not self._dated:
             self._date(at)
         if not active and self._cycle is not None:
@@ -145,7 +156,8 @@ class WasherFollower:
             self._cycle.energy_wh += held * (at - since).total_seconds() / 3600
 
     def _start(self, at: datetime, reading: WasherReading) -> Transition:
-        self._cycle = Cycle(started_at=at, appliance=self.appliance, last_active=at)
+        started = self._seen_start or at
+        self._cycle = Cycle(started_at=started, appliance=self.appliance, last_active=at)
         self._dated = False
         self._date(at)
         return Transition(kind="started", at=at, appliance=self.appliance,

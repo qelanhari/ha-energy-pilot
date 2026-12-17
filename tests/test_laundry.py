@@ -250,16 +250,52 @@ def test_a_machine_that_is_not_washing_is_idle(status):
 
 def test_without_a_predicted_end_the_start_is_now():
     follower = WasherFollower()
-    started = follower.update(T0, WasherReading("detecting"))[0]
+    started = follower.update(T0, WasherReading("running"))[0]
     assert started.started_at == T0
     assert follower.expected is None
+
+
+def _weighed(follower: WasherFollower) -> None:
+    follower.update(T0 - timedelta(seconds=30), WasherReading("initial"))
+    follower.update(T0, WasherReading("detecting"))
+
+
+def test_weighing_alone_opens_no_cycle():
+    follower = WasherFollower()
+    _weighed(follower)
+    assert follower.cycle is None
+
+
+def test_a_delayed_start_is_neither_started_nor_finished():
+    """12 Dec: weighed at 11:58:01, « reserved » at 11:58:46 — announced
+    over then."""
+    follower = WasherFollower()
+    _weighed(follower)
+    assert follower.update(T0 + timedelta(seconds=45), WasherReading("reserved")) == []
+
+
+def test_the_wash_after_weighing_starts_when_the_weighing_did():
+    follower = WasherFollower()
+    _weighed(follower)
+    started = follower.update(T0 + timedelta(seconds=45), WasherReading("running"))[0]
+    assert started.started_at == T0
+
+
+def test_a_delayed_start_dates_its_wash_from_its_own_weighing():
+    follower = WasherFollower()
+    _weighed(follower)
+    follower.update(T0 + timedelta(seconds=45), WasherReading("reserved"))
+    later = T0 + timedelta(hours=3)
+    follower.update(later, WasherReading("detecting"))
+    started = follower.update(later + timedelta(seconds=45), WasherReading("running"))[0]
+    assert started.started_at == later
 
 
 def test_the_next_programme_does_not_inherit_the_last_one_s_length():
     follower = WasherFollower()
     _running(follower)
     follower.update(T0 + timedelta(minutes=60), WasherReading("end"))
-    follower.update(T0 + timedelta(minutes=90), WasherReading("detecting"))
+    follower.update(T0 + timedelta(minutes=90), WasherReading("running"))
     assert follower.expected is None
 
 
