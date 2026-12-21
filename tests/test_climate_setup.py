@@ -14,6 +14,7 @@ from test_setup import DATA, entity_id, setup_entry
 from custom_components.appliance_watch.const import (
     CONF_CHLOE_WORK,
     CONF_CLIM_MODE,
+    CONF_HOLIDAY_TODAY,
     CONF_PEOPLE,
     CONF_PLACE_CALENDARS,
     CONF_WOOSMAP_KEY,
@@ -136,6 +137,43 @@ async def test_holiday_mode_by_hand_survives_a_reload(hass, tuesday_noon):
     await hass.async_block_till_done()
     await run(hass, tuesday_noon, 1)
     assert hass.data[DOMAIN][entry.entry_id].router.vacation is True
+
+
+HOLIDAY = "sensor.vacances_scolaires_aujourd_hui"
+
+
+async def forced_school_day(hass, tuesday_noon):
+    house(hass)
+    hass.states.async_set(HOLIDAY, "En vacances")
+    calendar(hass, [])
+    entry = await setup_entry(hass, {**PLANNED, CONF_HOLIDAY_TODAY: HOLIDAY})
+    await hass.services.async_call(
+        "select", "select_option",
+        {"entity_id": entity_id(hass, entry, "climat_journee"), "option": "ecole"},
+        blocking=True)
+    return entry
+
+
+async def test_a_school_day_by_hand_beats_the_holidays(hass, tuesday_noon):
+    entry = await forced_school_day(hass, tuesday_noon)
+    await run(hass, tuesday_noon, 1)
+    planner = hass.data[DOMAIN][entry.entry_id].planner
+    assert planner.occupancy.school_day(planner.occupancy.now.date()) is True
+
+
+async def test_the_forced_day_survives_a_reload(hass, tuesday_noon):
+    entry = await forced_school_day(hass, tuesday_noon)
+    assert await hass.config_entries.async_reload(entry.entry_id)
+    await hass.async_block_till_done()
+    assert hass.states.get(entity_id(hass, entry, "climat_journee")).state == "ecole"
+
+
+async def test_the_forced_day_ends_at_midnight(hass, tuesday_noon):
+    entry = await forced_school_day(hass, tuesday_noon)
+    tuesday_noon.move_to("2026-12-09 12:00:00+00:00")  # the next day, US/Pacific
+    await run(hass, tuesday_noon, 1)
+    planner = hass.data[DOMAIN][entry.entry_id].planner
+    assert planner.occupancy.inputs.holiday_today is True
 
 
 async def test_someone_home_cancels_the_trip(hass, tuesday_noon):

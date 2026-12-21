@@ -389,6 +389,14 @@
           "on": "En vacances",
           "off": "Jamais"
         }
+      },
+      "journee": {
+        "name": "Journée (aujourd'hui)",
+        "state": {
+          "auto": "Calendrier",
+          "ecole": "Jour d'école",
+          "vacances": "Vacances scolaires"
+        }
       }
     },
     "number": {

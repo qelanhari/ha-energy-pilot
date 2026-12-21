@@ -674,6 +674,9 @@ would fight over the same zones.
   Mon/Tue/Thu/Fri outside the holidays until they come back with her (end of
   work + commute, between 17:00 and 18:30), me away on a cowork day. An empty
   house stays empty until someone is due back.
+- **Today, by hand** (≥ 0.30.0): select « Journée » forces today a school day
+  (holidays, but no child home) or a holiday (school, but the children are
+  home). Back to the calendar at midnight; kept across a restart.
 - **Up**: 1 h 30 before Chloé's work, 07:30 at the latest (the children's
   hour). The salon has reached 20 °C by then and goes on to 22 °C. The
   bedrooms' night ends at 06:00 (end of off-peak), or earlier with the salon

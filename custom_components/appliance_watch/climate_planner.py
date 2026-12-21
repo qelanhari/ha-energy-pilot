@@ -11,7 +11,12 @@ morning, which the water heater and the battery act on now: away, the heater
 runs on the sun's surplus alone and the battery is served first; the night
 before the cleaner, the tank is filled.
 
-What survives a restart: the settings and the holiday mode. Not the plan
+The day can be forced by hand, for today only: a school day though the
+calendar says holidays (no child home), or the reverse. It goes back to the
+calendar at midnight.
+
+What survives a restart: the settings, the holiday mode and today's forced
+day. Not the plan
 (rebuilt on the first tick), nor the calendars (read again at once, then
 every half-hour).
 """
@@ -21,7 +26,7 @@ from __future__ import annotations
 import logging
 import math
 from dataclasses import asdict, fields, replace
-from datetime import datetime, time, timedelta
+from datetime import date, datetime, time, timedelta
 from typing import Any
 
 from homeassistant.config_entries import ConfigEntry
@@ -94,6 +99,9 @@ OPEN_TRIP = timedelta(days=7)
 WATER_BACK = time(22, 0)
 VACATION_AUTO, VACATION_ON, VACATION_OFF = "auto", "on", "off"
 VACATION_MODES = (VACATION_AUTO, VACATION_ON, VACATION_OFF)
+# Today's day, by hand: as the calendar says, a school day, or holidays.
+DAY_AUTO, DAY_SCHOOL, DAY_HOLIDAY = "auto", "ecole", "vacances"
+DAY_MODES = (DAY_AUTO, DAY_SCHOOL, DAY_HOLIDAY)
 SAVE_DELAY_S = 10
 
 TIME_SETTINGS = tuple(f.name for f in fields(HouseSettings) if f.type in (time, "time"))
@@ -119,6 +127,7 @@ class ClimatePlanner:
         self._events: dict[str, tuple[Span, ...]] = {}
         self._events_at: datetime | None = None
         self.vacation_mode = VACATION_AUTO
+        self._day: tuple[str, str] | None = None  # (ISO date, forced day)
         self.trip: Trip | None = None  # the stay under way, else the next one
         self.away = False
         self.water_vacation = False
@@ -155,6 +164,9 @@ class ClimatePlanner:
         if data.get("vacances") in VACATION_MODES:
             self.vacation_mode = data["vacances"]
         self.trip = _trip_from_dict(data.get("sejour"))
+        day = data.get("journee") or {}
+        if day.get("mode") in DAY_MODES:
+            self._day = (str(day.get("jour")), day["mode"])
         self._load_places(data.get("lieux") or {})
         self.roles = self.zone_roles()
 
@@ -164,7 +176,9 @@ class ClimatePlanner:
                 "sejour": None if trip is None else {
                     "du": trip.first_day.isoformat(), "au": trip.last_day.isoformat(),
                     "nom": trip.name},
-                "lieux": self._places_as_dict()}
+                "lieux": self._places_as_dict(),
+                "journee": None if self._day is None else {
+                    "jour": self._day[0], "mode": self._day[1]}}
 
     def _places_as_dict(self) -> dict[str, Any]:
         places = self.places
@@ -188,6 +202,24 @@ class ClimatePlanner:
         now = dt_util.utcnow()
         self._observe_house(now)
         self._plan(now)
+
+    def day_mode(self, today: date | None = None) -> str:
+        """Today's forced day; ``auto`` once its day is over."""
+        today = today or dt_util.now().date()
+        if self._day is None or self._day[0] != today.isoformat():
+            return DAY_AUTO
+        return self._day[1]
+
+    async def async_set_day_mode(self, mode: str) -> None:
+        self._day = (dt_util.now().date().isoformat(), mode)
+        await self._store.async_save(self._as_dict())
+        self._plan(dt_util.utcnow())
+
+    def _holiday_today(self, local: datetime) -> bool | None:
+        mode = self.day_mode(local.date())
+        if mode != DAY_AUTO:
+            return mode == DAY_HOLIDAY
+        return _holiday(self._read.text(CONF_HOLIDAY_TODAY))
 
     async def async_set(self, name: str, value: time | float) -> None:
         """A setting changed from its entity: kept at once, planned again."""
@@ -306,7 +338,7 @@ class ClimatePlanner:
             home_since=dt_util.as_local(presence.last_changed) if presence else None,
             me_home=None if me is None else me in ("home", "on"),
             workday_today=self._read.is_on(CONF_WORKDAY),
-            holiday_today=_holiday(self._read.text(CONF_HOLIDAY_TODAY)),
+            holiday_today=self._holiday_today(local),
             holiday_tomorrow=_holiday(self._read.text(CONF_HOLIDAY_TOMORROW)),
             chloe_work=self._events.get(CONF_CHLOE_WORK, ()),
             cowork=self._events.get(CONF_COWORK, ()),

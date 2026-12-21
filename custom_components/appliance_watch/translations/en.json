@@ -389,6 +389,14 @@
           "on": "Away",
           "off": "Never"
         }
+      },
+      "journee": {
+        "name": "Today",
+        "state": {
+          "auto": "Calendar",
+          "ecole": "School day",
+          "vacances": "School holidays"
+        }
       }
     },
     "number": {

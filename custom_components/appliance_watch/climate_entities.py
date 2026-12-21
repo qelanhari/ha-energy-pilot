@@ -20,7 +20,13 @@ from homeassistant.const import EntityCategory, UnitOfPower, UnitOfTemperature, 
 from homeassistant.util import dt as dt_util
 
 from .climate_driver import ClimateDriver
-from .climate_planner import NUMBER_SETTINGS, TIME_SETTINGS, VACATION_MODES, ClimatePlanner
+from .climate_planner import (
+    DAY_MODES,
+    NUMBER_SETTINGS,
+    TIME_SETTINGS,
+    VACATION_MODES,
+    ClimatePlanner,
+)
 from .const import CLIMATE
 from .coordinator import ApplianceCoordinator
 from .entity import QUIET_WRITE_S, ApplianceEntity
@@ -174,6 +180,24 @@ class VacationModeSelect(ClimateEntity, SelectEntity):
         self.async_write_ha_state()
 
 
+class DayModeSelect(ClimateEntity, SelectEntity):
+    """Today only: as the calendar says, a school day, or holidays."""
+
+    _attr_icon = "mdi:calendar-today"
+    _attr_options = list(DAY_MODES)
+
+    def __init__(self, coordinator: ApplianceCoordinator) -> None:
+        super().__init__(coordinator, "journee")
+
+    @property
+    def current_option(self) -> str:
+        return self.planner.day_mode()
+
+    async def async_select_option(self, option: str) -> None:
+        await self.planner.async_set_day_mode(option)
+        self.async_write_ha_state()
+
+
 class DrivingSwitch(ClimateEntity, SwitchEntity):
     """Off: the plan is shown, nothing written. Kept across restarts."""
 
@@ -283,7 +307,9 @@ def climate_buttons(coordinator: ApplianceCoordinator) -> list[ButtonEntity]:
 
 
 def climate_selects(coordinator: ApplianceCoordinator) -> list[SelectEntity]:
-    return [VacationModeSelect(coordinator)] if coordinator.planner.configured else []
+    if not coordinator.planner.configured:
+        return []
+    return [VacationModeSelect(coordinator), DayModeSelect(coordinator)]
 
 
 def climate_times(coordinator: ApplianceCoordinator) -> list[TimeEntity]:
