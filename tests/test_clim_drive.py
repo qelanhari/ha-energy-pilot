@@ -4,7 +4,7 @@ from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
 
 from logic.clim_drive import (AUTO, OFF, Setting, ZoneMemory, ZoneView, decide,
-                              resume, wanted_setting, wrote)
+                              resume, retake, wanted_setting, wrote)
 
 TZ = ZoneInfo("Europe/Paris")
 T0 = datetime(2026, 12, 10, 7, 0, tzinfo=TZ)
@@ -147,3 +147,16 @@ def test_six_writes_an_hour_at_most() -> None:
 
 def test_an_unread_zone_is_not_written() -> None:
     assert decide(ZoneMemory(), view(None, 22), T0)[1] == "zone illisible"
+
+
+def test_a_change_made_while_paused_is_no_override() -> None:
+    memory = ZoneMemory()
+    decide(memory, view(Setting(AUTO, 22), 22), T0)
+    memory = retake(memory)
+    assert write(memory, view(Setting(AUTO, 20), 22), T0 + timedelta(hours=2)) == Setting(AUTO, 22)
+
+
+def test_retaking_a_zone_keeps_the_on_off_gap() -> None:
+    memory = ZoneMemory()
+    write(memory, view(Setting(AUTO, 22), None), T0)
+    assert retake(memory).toggled_at == T0

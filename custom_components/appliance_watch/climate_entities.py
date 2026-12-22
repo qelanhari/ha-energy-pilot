@@ -81,7 +81,9 @@ class PlanSensor(ClimateEntity, SensorEntity):
         plans = self.planner.plans
         if not plans:
             return None
-        return " · ".join(f"{_short(zone)} {_setpoint(plan.now)}"
+        released = self.driver.released
+        return " · ".join(f"{_short(zone)} "
+                          f"{'manuel' if zone in released else _setpoint(plan.now)}"
                           for zone, plan in plans.items())[:255]
 
     @property
@@ -219,8 +221,35 @@ class DrivingSwitch(ClimateEntity, SwitchEntity):
         self.async_write_ha_state()
 
 
+class ZoneDrivingSwitch(ClimateEntity, SwitchEntity):
+    """Off: this room is left as it is, the others stay on the plan.
+
+    On by default, kept across restarts; « Pilotage clim » still rules them all.
+    """
+
+    _attr_icon = "mdi:home-thermometer-outline"
+
+    def __init__(self, coordinator: ApplianceCoordinator, zone: str) -> None:
+        super().__init__(coordinator, f"pilotage_piece_{_short(zone)}")
+        self._zone = zone
+        self._attr_translation_key = "pilotage_piece"
+        self._attr_translation_placeholders = {"piece": self.driver.room_name(zone)}
+
+    @property
+    def is_on(self) -> bool:
+        return self._zone not in self.driver.released
+
+    async def async_turn_on(self, **kwargs: Any) -> None:
+        await self.driver.async_set_zone(self._zone, True)
+        self.async_write_ha_state()
+
+    async def async_turn_off(self, **kwargs: Any) -> None:
+        await self.driver.async_set_zone(self._zone, False)
+        self.async_write_ha_state()
+
+
 class ResumeButton(ClimateEntity, ButtonEntity):
-    """Every zone back to the plan, overrides ended."""
+    """Every driven zone back to the plan, overrides ended."""
 
     _attr_icon = "mdi:restore"
 
@@ -299,7 +328,10 @@ def climate_binary_sensors(coordinator: ApplianceCoordinator) -> list[BinarySens
 
 
 def climate_switches(coordinator: ApplianceCoordinator) -> list[SwitchEntity]:
-    return [DrivingSwitch(coordinator)] if coordinator.planner.configured else []
+    if not coordinator.planner.configured:
+        return []
+    return [DrivingSwitch(coordinator),
+            *(ZoneDrivingSwitch(coordinator, zone) for zone in coordinator.planner.roles)]
 
 
 def climate_buttons(coordinator: ApplianceCoordinator) -> list[ButtonEntity]:

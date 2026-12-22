@@ -666,6 +666,13 @@ heating (cooling is not planned). Left alone:
 - 5 min after a write (Overkiz echo), on/off once per 30 min, 6 writes per
   zone per hour.
 
+**Room by room** (0.31): each zone has its own switch, « Pilotage <room> », on
+by default and kept across restarts. Off, that room is never written — no
+preheat, no night setback, no holiday frost guard — and keeps whatever it is
+set to; the others stay on the plan. Turned back on (or « Pilotage clim »
+is), the room returns to the plan at once: what changed meanwhile is no
+override.
+
 Turning it on means disabling the old `heating_*` automations: two brains
 would fight over the same zones.
 

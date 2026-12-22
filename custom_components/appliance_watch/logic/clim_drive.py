@@ -145,3 +145,11 @@ def wrote(memory: ZoneMemory, view: ZoneView, setting: Setting, now: datetime) -
 def resume(memory: ZoneMemory) -> ZoneMemory:
     """« Reprendre l'auto »: the override ends now."""
     return replace(memory, override_until=None)
+
+
+def retake(memory: ZoneMemory) -> ZoneMemory:
+    """Driven again after a pause: what changed meanwhile is no override.
+
+    The write budget and the on/off gap still count.
+    """
+    return replace(memory, written=None, before=None, seen=None, override_until=None)

@@ -255,6 +255,67 @@ async def test_driving_survives_a_reload(hass, tuesday_noon):
     assert hass.data[DOMAIN][entry.entry_id].driver.driving is True
 
 
+async def switch(hass, entry, key: str, service: str) -> None:
+    await hass.services.async_call("switch", service,
+                                   {"entity_id": entity_id(hass, entry, key)}, blocking=True)
+
+
+async def salon_released(hass, freezer):
+    """Malo driven, the salon left out before anything is written."""
+    await hass.config.async_set_time_zone("Europe/Paris")
+    house(hass)
+    hass.states.async_set(MASTER, "heat")
+    calendar(hass, [])
+    written = writes(hass)
+    entry = await setup_entry(hass, DRIVEN)
+    await switch(hass, entry, "pilotage_piece_salon", "turn_off")
+    await switch(hass, entry, "pilotage_clim", "turn_on")
+    await run(hass, freezer, 2)
+    return entry, written
+
+
+async def test_every_room_is_driven_by_default(hass, tuesday_noon):
+    entry, _ = await driven(hass, tuesday_noon)
+    assert {hass.states.get(entity_id(hass, entry, f"pilotage_piece_{room}")).state
+            for room in ("salon", "chambre_malo")} == {"on"}
+
+
+async def test_only_the_released_room_is_left_alone(hass, tuesday_noon):
+    _, written = await salon_released(hass, tuesday_noon)
+    assert {c.data["entity_id"] for c in written} == {MALO}
+
+
+async def test_the_plan_shows_the_released_room(hass, tuesday_noon):
+    entry, _ = await salon_released(hass, tuesday_noon)
+    driver = hass.data[DOMAIN][entry.entry_id].driver
+    assert driver.status[SALON] == "hors pilotage"
+
+
+async def test_a_released_room_survives_a_reload(hass, tuesday_noon):
+    entry, _ = await salon_released(hass, tuesday_noon)
+    assert await hass.config_entries.async_reload(entry.entry_id)
+    await hass.async_block_till_done()
+    assert hass.states.get(entity_id(hass, entry, "pilotage_piece_salon")).state == "off"
+
+
+async def test_a_room_taken_back_returns_to_the_plan_at_once(hass, tuesday_noon):
+    entry, written = await salon_released(hass, tuesday_noon)
+    hass.states.async_set(SALON, "auto", {"temperature": 25})
+    await switch(hass, entry, "pilotage_piece_salon", "turn_on")
+    await run(hass, tuesday_noon, 2)
+    assert SALON in {c.data["entity_id"] for c in written}
+
+
+async def test_driving_resumed_forgets_what_changed_meanwhile(hass, tuesday_noon):
+    entry, written = await driven(hass, tuesday_noon)
+    await switch(hass, entry, "pilotage_clim", "turn_off")
+    written.clear()
+    hass.states.async_set(SALON, "auto", {"temperature": 25})
+    await switch(hass, entry, "pilotage_clim", "turn_on")
+    await run(hass, tuesday_noon, 8)
+    assert SALON in {c.data["entity_id"] for c in written}
+
+
 Q, C = "person.tankou", "person.chloe"
 FAR_AWAY = {"latitude": 45.76, "longitude": 4.84}  # ~250 km off the test home
 

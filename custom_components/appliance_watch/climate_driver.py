@@ -6,7 +6,7 @@ before mode, every zone of a tick at once, so ha-atlantic sends them in one
 batch — and keeps who overrode what across restarts.
 
 Off by default (« Pilotage clim »): the plan is only shown until it is turned
-on. It writes only while the master heats: cooling is not planned yet.
+on. A room may be left out of it by its own switch, on by default. It writes only while the master heats: cooling is not planned yet.
 """
 
 from __future__ import annotations
@@ -27,12 +27,13 @@ from homeassistant.util import dt as dt_util
 
 from .climate_planner import ClimatePlanner
 from .const import CONF_CLIM_MODE, CONF_SALON_WINDOWS, CONF_ZONE_SALON, DOMAIN, STORAGE_VERSION, entry_value
-from .logic.clim_drive import AUTO, OFF, Setting, ZoneMemory, ZoneView, decide, wrote
+from .logic.clim_drive import AUTO, OFF, Setting, ZoneMemory, ZoneView, decide, retake, wrote
 
 _LOGGER = logging.getLogger(__name__)
 
 WINDOW_CLASSES = frozenset({"window", "door", "opening"})
 HEAT = "heat"
+RELEASED = "hors pilotage"
 
 
 class ClimateDriver:
@@ -45,6 +46,7 @@ class ClimateDriver:
         self._store: Store[dict[str, Any]] = Store(
             hass, STORAGE_VERSION, f"{DOMAIN}.{entry.entry_id}.pilotage_clim")
         self.driving = False
+        self.released: set[str] = set()  # rooms left to their occupants
         self.memory: dict[str, ZoneMemory] = {}
         self.status: dict[str, str] = {}
         self._was_empty: bool | None = None
@@ -52,6 +54,7 @@ class ClimateDriver:
     async def async_load(self) -> None:
         data = await self._store.async_load() or {}
         self.driving = bool(data.get("pilotage", False))
+        self.released = {str(zone) for zone in data.get("hors_pilotage") or []}
         for zone, until in (data.get("derogations") or {}).items():
             parsed = dt_util.parse_datetime(str(until))
             if parsed is not None:
@@ -59,6 +62,7 @@ class ClimateDriver:
 
     def _as_dict(self) -> dict[str, Any]:
         return {"pilotage": self.driving,
+                "hors_pilotage": sorted(self.released),
                 "derogations": {zone: memory.override_until.isoformat()
                                 for zone, memory in self.memory.items()
                                 if memory.override_until is not None}}
@@ -67,9 +71,22 @@ class ClimateDriver:
         await self._store.async_save(self._as_dict())
 
     async def async_set_driving(self, on: bool) -> None:
+        if on and not self.driving:
+            self.memory = {zone: retake(memory) for zone, memory in self.memory.items()}
         self.driving = on
         if not on:
             self.status = {}
+        await self._store.async_save(self._as_dict())
+
+    async def async_set_zone(self, zone: str, on: bool) -> None:
+        """One room in or out of the driving; the others are untouched."""
+        if on and zone in self.released:
+            self.released.discard(zone)
+            self.memory[zone] = retake(self.memory.get(zone, ZoneMemory()))
+            self.status.pop(zone, None)
+        elif not on:
+            self.released.add(zone)
+            self.status[zone] = RELEASED
         await self._store.async_save(self._as_dict())
 
     async def async_resume(self) -> None:
@@ -93,6 +110,9 @@ class ClimateDriver:
         overrides = {zone: m.override_until for zone, m in self.memory.items()}
         writes = []
         for zone, plan in self.planner.plans.items():
+            if zone in self.released:
+                self.status[zone] = RELEASED
+                continue
             memory = self.memory.setdefault(zone, ZoneMemory())
             view = self._view(zone, plan.now.target_c,
                               plan.next.start if plan.next else None)
@@ -129,6 +149,14 @@ class ClimateDriver:
             _LOGGER.warning("Clim %s : écriture refusée (%s), retentée", zone, err)
 
     # ------------------------------------------------------------- windows
+
+    def room_name(self, zone: str) -> str:
+        """The room's area, else the zone's own name."""
+        area_id = _area_of(self.hass, zone)
+        area = ar.async_get(self.hass).async_get_area(area_id) if area_id else None
+        if area is not None:
+            return area.name
+        return zone.split(".", 1)[-1].removeprefix("zone_control_").replace("_", " ")
 
     def _window_open(self, zone: str) -> bool:
         return any(state is not None and state.state == "on"

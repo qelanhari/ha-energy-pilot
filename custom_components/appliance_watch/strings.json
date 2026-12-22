@@ -357,6 +357,9 @@
       },
       "pilotage_clim": {
         "name": "Pilotage clim"
+      },
+      "pilotage_piece": {
+        "name": "Pilotage {piece}"
       }
     },
     "select": {

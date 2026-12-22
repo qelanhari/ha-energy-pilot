@@ -357,6 +357,9 @@
       },
       "pilotage_clim": {
         "name": "Clim driving"
+      },
+      "pilotage_piece": {
+        "name": "Driving {piece}"
       }
     },
     "select": {
