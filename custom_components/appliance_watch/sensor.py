@@ -25,6 +25,7 @@ from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.util import dt as dt_util
 
 from .battery_entities import battery_sensors
+from .car_entities import car_sensors
 from .climate_entities import climate_sensors
 from .const import DISHWASHER, DOMAIN, DRYER, WASHER, WATCHERS
 from .coordinator import ApplianceCoordinator, WatcherState
@@ -151,6 +152,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry,
     entities.append(ExpectedStartSensor(coordinator))
     entities += router_sensors(coordinator)
     entities += battery_sensors(coordinator)
+    entities += car_sensors(coordinator)
     entities += climate_sensors(coordinator)
     async_add_entities(entities)
 

@@ -331,6 +331,8 @@ async def test_a_load_metered_later_is_subtracted_once_added_in_options(hass):
     result = await hass.config_entries.options.async_configure(result["flow_id"], {})
     assert result["step_id"] == "climat"
     result = await hass.config_entries.options.async_configure(result["flow_id"], {})
+    assert result["step_id"] == "voiture"
+    result = await hass.config_entries.options.async_configure(result["flow_id"], {})
     assert result["type"] == "create_entry"
     await hass.async_block_till_done()
 

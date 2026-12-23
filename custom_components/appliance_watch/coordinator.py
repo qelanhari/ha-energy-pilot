@@ -25,6 +25,7 @@ from homeassistant.helpers.update_coordinator import DataUpdateCoordinator
 from homeassistant.util import dt as dt_util
 
 from .battery_manager import BatteryManager
+from .car_manager import CarManager
 from .climate_driver import ClimateDriver
 from .climate_planner import ClimatePlanner
 from .const import (
@@ -169,6 +170,7 @@ class ApplianceCoordinator(DataUpdateCoordinator[dict[str, WatcherState]]):
         self.forecast = SolarForecastSource(hass, entry)
         self.router = SolarRouter(hass, entry, self._state, self.forecast)
         self.battery = BatteryManager(hass, entry, self._state, self.router)
+        self.car = CarManager(hass, entry, self._state, self.battery)
         self.planner = ClimatePlanner(hass, entry, self._state, self.battery)
         self.driver = ClimateDriver(hass, entry, self.planner)
         self.indicator = Indicator(hass, entry)
@@ -191,6 +193,7 @@ class ApplianceCoordinator(DataUpdateCoordinator[dict[str, WatcherState]]):
         await self._load_state()
         await self.router.async_load()
         await self.battery.async_load()
+        await self.car.async_load()
         await self.planner.async_load()
         await self.driver.async_load()
         await self.indicator.async_setup()
@@ -223,6 +226,7 @@ class ApplianceCoordinator(DataUpdateCoordinator[dict[str, WatcherState]]):
         # and taking it again cost two of the day's writes per restart, and
         # left the sun relaxed meanwhile. What stays is bounded (−20 W).
         await self.battery.async_flush()
+        await self.car.async_flush()
         await self.router.async_flush()
         await self.planner.async_flush()
         await self.driver.async_flush()
@@ -377,6 +381,8 @@ class ApplianceCoordinator(DataUpdateCoordinator[dict[str, WatcherState]]):
                                   battery=battery)
         # After the router: it reads the sky the battery's night is weighed on.
         await self.battery.process(now)
+        # The car takes what the battery and the heater leave.
+        await self.car.process(now)
         # After the battery: the rooms it learned and its SoC.
         await self.planner.process(now)
         # Last: the plan just made, written if driving is on.

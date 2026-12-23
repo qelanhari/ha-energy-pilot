@@ -128,6 +128,16 @@ CONF_ESS_SLOT_SOC: Final = "ess_slot_soc_entity"
 CONF_ESS_SLOT_START: Final = "ess_slot_start_entity"
 CONF_ESS_SLOT_DURATION: Final = "ess_slot_duration_entity"
 CONF_CLIM_POWER: Final = "clim_power_entity"
+# The car (logic.car_charge): the number that sets its charging current, what
+# the charger draws, and the button that has the car read again. Without the
+# first two, the car is left out.
+CAR: Final = "voiture"
+CONF_CAR_AMPS: Final = "car_amps_entity"
+CONF_CAR_POWER: Final = "car_power_entity"
+CONF_CAR_REFRESH: Final = "car_refresh_entity"
+# Car and battery together, off-peak; less what the water heater takes.
+CONF_CAR_BUDGET: Final = "car_battery_budget_w"
+CONF_CAR_MAX_AMPS: Final = "car_max_amps"
 # The climate entity whose state says heat / cool / off for the whole house.
 CONF_CLIM_MODE: Final = "clim_mode_entity"
 # The zones (one thermostat per room): learned, each on its own thermostat.

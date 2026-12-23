@@ -605,6 +605,29 @@ replaced, so it may run again; it answers with what each room learned.
 Each change of plan, and each command sent, fires `appliance_watch_batterie`
 (`type`, `raison`, …).
 
+### Car — what the battery and the water heater leave
+
+On a night the battery is charged from the grid (eve of a Rouge day, or a
+balancing charge), « Pilotage » of the « Voiture » device sets the car's
+charging current. The battery comes first and never waits for the car.
+
+- **Budget**: car + battery ≤ 8.5 kW (Options), less 1.3 kW while the water
+  heater runs, is about to (5 min before 22:30, 01:00 and 03:30 if the tank is
+  low) or waits for room. That is 18 A, 13 A with the heater, and 32 A
+  again once the battery is full. The rest is the dishwasher's.
+- **« Lave-vaisselle cette nuit »**, on by default and back on every night.
+  Off, only the whole house counts, aimed at 10.55 kW so that it stays around
+  11 kW: about 26 A.
+- **In both cases** a house near 11 kW for a minute lowers the car.
+- **By levels** (5, 9, 13, 18, 22, 26, 32 A): rather a little too low than an
+  order every few minutes. Down at once, up after 10 steady minutes.
+
+Replayed on the nights of 6 and 21 Dec 2026: 9 to 14 orders a night. Any other
+night, by day, or away from home, the car is left alone; a current the pilot
+had lowered is given back at the next off-peak charge. The car is reached by
+Bluetooth (`tesla_ble`): four failures in a row fire `appliance_watch_voiture`
+with type `injoignable`, and the tries go on.
+
 ### Clim planner — each room's setpoint, observed before it is driven
 
 Options → « Planificateur clim »: which zone is the salon, the bureau, the

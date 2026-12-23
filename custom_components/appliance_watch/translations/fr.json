@@ -169,6 +169,17 @@
           "woosmap_key": "Clé privée Woosmap (temps de trajet)",
           "place_calendars": "Calendriers des activités (adresse dans l’événement)"
         }
+      },
+      "voiture": {
+        "title": "Voiture",
+        "description": "Les nuits où la batterie se charge sur le réseau (veille de Rouge), règle le courant de charge pour que voiture et batterie, chauffe-eau déduit, restent sous le budget. Rien n'est envoyé tant que « Pilotage » est coupé.",
+        "data": {
+          "car_amps_entity": "Courant de charge de la voiture (réglable)",
+          "car_power_entity": "Puissance de la borne",
+          "car_refresh_entity": "Bouton de relecture de la voiture",
+          "car_battery_budget_w": "Budget voiture + batterie",
+          "car_max_amps": "Courant normal de la voiture"
+        }
       }
     }
   },
@@ -340,6 +351,9 @@
       },
       "plan_clim": {
         "name": "Plan clim"
+      },
+      "courant_voulu": {
+        "name": "Courant voulu"
       }
     },
     "switch": {
@@ -360,6 +374,12 @@
       },
       "pilotage_piece": {
         "name": "Pilotage {piece}"
+      },
+      "pilotage_voiture": {
+        "name": "Pilotage"
+      },
+      "lave_vaisselle_cette_nuit": {
+        "name": "Lave-vaisselle cette nuit"
       }
     },
     "select": {

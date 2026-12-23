@@ -37,6 +37,11 @@ from .const import (
     CONF_BATT_FLOOR,
     CONF_BATT_POWER,
     CONF_BATT_SOC,
+    CONF_CAR_AMPS,
+    CONF_CAR_BUDGET,
+    CONF_CAR_MAX_AMPS,
+    CONF_CAR_POWER,
+    CONF_CAR_REFRESH,
     CONF_CHLOE_WORK,
     CONF_COWORK,
     CONF_HOLIDAY_TODAY,
@@ -120,6 +125,7 @@ from .const import (
 from .forecast_source import FORECAST_DOMAINS
 from .logic.battery import DEFAULT_BALANCE_DAYS, BatterySpec
 from .logic.battery_control import SETPOINT_BOUND_W, ChargeRate, SetpointConfig
+from .logic.car_charge import CarLimits
 from .logic.detector import DryerConfig, PlateauConfig
 from .logic.indicator import DEFAULT_MIN_PV_W
 from .logic.loads.pool import Thresholds as PoolThresholds
@@ -355,7 +361,8 @@ class ApplianceWatchOptionsFlow(OptionsFlow):
         """The clim planner: left without the salon's zone, it is off. It only
         observes — nothing is written to the clim."""
         if user_input is not None:
-            return self.async_create_entry(data={**self._appliances, **user_input})
+            self._appliances = {**self._appliances, **user_input}
+            return await self.async_step_voiture()
 
         entry = self.config_entry
         schema: dict[Any, Any] = {}
@@ -364,6 +371,26 @@ class ApplianceWatchOptionsFlow(OptionsFlow):
         for key, chooser in CLIMATE_LISTS:
             schema[vol.Optional(key, default=entry_value(entry, key, []))] = chooser
         return self.async_show_form(step_id="climat", data_schema=vol.Schema(schema))
+
+    async def async_step_voiture(self, user_input: dict[str, Any] | None = None
+                                 ) -> ConfigFlowResult:
+        """The car: without its current and the charger's power, it is off.
+        Nothing is sent until « Pilotage voiture » is switched on."""
+        if user_input is not None:
+            return self.async_create_entry(data={**self._appliances, **user_input})
+
+        entry, limits = self.config_entry, CarLimits()
+        schema: dict[Any, Any] = {}
+        for key, chooser in (
+                (CONF_CAR_AMPS, NUMBER), (CONF_CAR_POWER, selector.EntitySelector(POWER_SENSOR)),
+                (CONF_CAR_REFRESH, selector.EntitySelector(
+                    selector.EntitySelectorConfig(domain="button")))):
+            schema.update(_optional_entity(entry, key, chooser))
+        schema[vol.Required(CONF_CAR_BUDGET, default=entry_value(
+            entry, CONF_CAR_BUDGET, limits.budget_w))] = _number(3000, 11000, 100, "W")
+        schema[vol.Required(CONF_CAR_MAX_AMPS, default=entry_value(
+            entry, CONF_CAR_MAX_AMPS, limits.max_amps))] = _number(limits.min_amps, 32, 1, "A")
+        return self.async_show_form(step_id="voiture", data_schema=vol.Schema(schema))
 
 
 ZONE = selector.EntitySelector(selector.EntitySelectorConfig(domain="climate"))

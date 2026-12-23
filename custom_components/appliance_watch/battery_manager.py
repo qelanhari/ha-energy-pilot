@@ -99,6 +99,7 @@ from .logic.battery_control import (
     bounded,
     held_soc,
     hold_start,
+    is_peak,
     keep_start,
     latest_start,
     needs_write,
@@ -496,6 +497,16 @@ class BatteryManager:
         if order.mode == HOLD:
             return keep_start(local, soc, order.soc_pct)
         return hold_start(local, soc, order.soc_pct)
+
+    def off_peak(self, local: datetime) -> bool:
+        return not is_peak(local, self._is_hc())
+
+    @property
+    def slot_charging(self) -> bool:
+        """The slot is armed above the SoC: charging, not merely holding."""
+        target = self._read.number(CONF_ESS_SLOT_SOC)
+        return (self._read.is_on(CONF_ESS_SLOT_ENABLED) is True and self.soc_pct is not None
+                and target is not None and target > self.soc_pct)
 
     def _slot_target(self, local: datetime, order: BatteryOrder) -> float | None:
         start, soc = self.charge_start(local), self.soc_pct

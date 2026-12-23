@@ -169,6 +169,17 @@
           "woosmap_key": "Woosmap private key (travel time)",
           "place_calendars": "Activity calendars (address in the event)"
         }
+      },
+      "voiture": {
+        "title": "Car",
+        "description": "On nights the battery charges from the grid (eve of a Rouge day), sets the charging current so that car and battery, less the water heater, stay under the budget. Nothing is sent while « Driving » is off.",
+        "data": {
+          "car_amps_entity": "Car charging current (settable)",
+          "car_power_entity": "Charger power",
+          "car_refresh_entity": "Button that re-reads the car",
+          "car_battery_budget_w": "Car + battery budget",
+          "car_max_amps": "Car's normal current"
+        }
       }
     }
   },
@@ -340,6 +351,9 @@
       },
       "plan_clim": {
         "name": "Clim plan"
+      },
+      "courant_voulu": {
+        "name": "Wanted current"
       }
     },
     "switch": {
@@ -360,6 +374,12 @@
       },
       "pilotage_piece": {
         "name": "Driving {piece}"
+      },
+      "pilotage_voiture": {
+        "name": "Driving"
+      },
+      "lave_vaisselle_cette_nuit": {
+        "name": "Dishwasher tonight"
       }
     },
     "select": {
