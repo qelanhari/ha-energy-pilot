@@ -728,6 +728,8 @@ would fight over the same zones.
   until learned) — plus a quarter-hour. A return to the salon is preheated
   to 1 °C under its target only (21 °C), the last degree once someone is
   back: the full 22 °C started 2 h 15 ahead of an empty house (17/12).
+- **Guest** (`guest_entity`, Options): while it is on, the bureau follows the
+  parents' room, day and night — no work heating, no Rouge cut.
 - **Rouge**: 06:00–22:00, salon and bureau −1 °C, −2 °C while the battery is
   below the old automation's trajectory; the salon preheated to 22 °C in
   off-peak from 04:00. Bedrooms never.

@@ -162,6 +162,8 @@ CONF_SALON_LIGHTS: Final = "salon_lights"
 CONF_SALON_TV: Final = "salon_tv_entity"
 CONF_TRIP_CALENDAR: Final = "trip_calendar"
 CONF_SALON_WINDOWS: Final = "salon_windows"
+# On: a guest sleeps in the bureau, which then lives as a bedroom.
+CONF_GUEST: Final = "guest_entity"
 CONF_PEOPLE: Final = "people_entities"
 CONF_WOOSMAP_KEY: Final = "woosmap_key"
 CONF_PLACE_CALENDARS: Final = "place_calendars"

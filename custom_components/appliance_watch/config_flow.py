@@ -44,6 +44,7 @@ from .const import (
     CONF_CAR_REFRESH,
     CONF_CHLOE_WORK,
     CONF_COWORK,
+    CONF_GUEST,
     CONF_HOLIDAY_TODAY,
     CONF_HOLIDAY_TOMORROW,
     CONF_KIDS_CALENDARS,
@@ -403,6 +404,8 @@ CLIMATE_ENTITIES: tuple[tuple[str, Any], ...] = (
         domain=["input_boolean", "binary_sensor"]))),
     (CONF_ME, selector.EntitySelector(selector.EntitySelectorConfig(
         domain=["person", "device_tracker", "input_boolean", "binary_sensor"]))),
+    (CONF_GUEST, selector.EntitySelector(selector.EntitySelectorConfig(
+        domain=["input_boolean", "binary_sensor"]))),
     (CONF_WORKDAY, BINARY), (CONF_HOLIDAY_TODAY, ANY_SENSOR),
     (CONF_HOLIDAY_TOMORROW, ANY_SENSOR),
     (CONF_CHLOE_WORK, CALENDAR), (CONF_COWORK, CALENDAR), (CONF_TRIP_CALENDAR, CALENDAR),

@@ -8,6 +8,8 @@ Built in quarter-hours from :mod:`logic.occupancy`, then two passes:
   there (its learned heating speed, from the temperature it will have
   drifted to by then), plus a quarter-hour: warm *at* 17:00, not after.
   The bureau never anticipates: it starts when I am back.
+* **guest** — a guest sleeping in the bureau makes it a bedroom, day and
+  night: no work heating, no Rouge cut.
 * **trip** — away on holiday every room holds the frost guard. Warmer on the
   surplus of a full battery (now only: a surplus is not planned), then held
   while the battery stays above ``trip_hold_soc_pct`` and the sun produces:
@@ -219,7 +221,7 @@ def want(role: str, at: datetime, occ: Occupancy, energy: Energy,
         wanted = trip_want(at, occ, energy)
     elif role == SALON:
         wanted = salon_want(at, occ, energy)
-    elif role == BUREAU:
+    elif role == BUREAU and not occ.inputs.guest:
         wanted = bureau_want(at, occ)
     else:
         wanted = bedroom_want(at, occ, kids=role == KIDS, morning=morning)
@@ -351,7 +353,8 @@ def plan_house(now: datetime, occ: Occupancy, rooms: Mapping[str, Room],
     # The salon first: the bedrooms' night ends when it starts in the morning.
     for zone, room in sorted(rooms.items(), key=lambda item: item[1].role != SALON):
         wants = [want(room.role, at, occ, energy, morning) for at in slots]
-        wants = _cut(slots, wants, room.role, energy, occ.settings, now)
+        if not (room.role == BUREAU and occ.inputs.guest):
+            wants = _cut(slots, wants, room.role, energy, occ.settings, now)
         if not energy.cooling:
             wants = _preheat(slots, wants, room, energy.outdoor_c)
         if room.role == SALON:

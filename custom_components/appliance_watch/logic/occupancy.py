@@ -134,6 +134,7 @@ class HouseInputs:
     # "ailleurs" (somewhere unknown); None otherwise.
     near: str | None = None
     expected: datetime | None = None  # someone at an activity: back at its end
+    guest: bool = False  # someone sleeps in the bureau
 
 
 def cleaning_morning(at: datetime, settings: HouseSettings) -> bool:

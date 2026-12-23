@@ -167,7 +167,8 @@
           "salon_windows": "Fenêtres en plus pour le salon (pièce ouverte)",
           "people_entities": "Personnes localisées (iCloud)",
           "woosmap_key": "Clé privée Woosmap (temps de trajet)",
-          "place_calendars": "Calendriers des activités (adresse dans l’événement)"
+          "place_calendars": "Calendriers des activités (adresse dans l’événement)",
+          "guest_entity": "Mode invité (le bureau devient une chambre)"
         }
       },
       "voiture": {

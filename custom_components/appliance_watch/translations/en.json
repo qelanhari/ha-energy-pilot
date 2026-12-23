@@ -167,7 +167,8 @@
           "salon_windows": "Extra windows for the living room (open plan)",
           "people_entities": "Located people (iCloud)",
           "woosmap_key": "Woosmap private key (travel time)",
-          "place_calendars": "Activity calendars (address in the event)"
+          "place_calendars": "Activity calendars (address in the event)",
+          "guest_entity": "Guest mode (the office becomes a bedroom)"
         }
       },
       "voiture": {

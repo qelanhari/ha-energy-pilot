@@ -14,6 +14,7 @@ from test_setup import DATA, entity_id, setup_entry
 from custom_components.appliance_watch.const import (
     CONF_CHLOE_WORK,
     CONF_CLIM_MODE,
+    CONF_GUEST,
     CONF_HOLIDAY_TODAY,
     CONF_PEOPLE,
     CONF_PLACE_CALENDARS,
@@ -21,6 +22,7 @@ from custom_components.appliance_watch.const import (
     CONF_SALON_WINDOWS,
     CONF_PRESENCE,
     CONF_TRIP_CALENDAR,
+    CONF_ZONE_BUREAU,
     CONF_ZONE_KIDS,
     CONF_ZONE_SALON,
     DOMAIN,
@@ -91,6 +93,23 @@ async def test_nothing_is_written_to_the_clim(hass, tuesday_noon):
     await setup_entry(hass, PLANNED)
     await run(hass, tuesday_noon, 5)
     assert written == []
+
+
+async def test_the_guest_mode_makes_the_bureau_a_bedroom(hass, tuesday_noon):
+    await hass.config.async_set_time_zone("Europe/Paris")
+    tuesday_noon.move_to("2026-12-08 21:00:00+00:00")
+    bureau, guest = "climate.zone_control_bureau", "input_boolean.mode_invite"
+    house(hass)
+    hass.states.async_set(bureau, "off", {"temperature": 19, "current_temperature": 19})
+    hass.states.async_set(guest, "off")
+    calendar(hass, [])
+    entry = await setup_entry(hass, {**PLANNED, CONF_ZONE_BUREAU: bureau, CONF_GUEST: guest})
+    await run(hass, tuesday_noon, 1)
+    planner = hass.data[DOMAIN][entry.entry_id].planner
+    assert planner.plans[bureau].now.target_c is None
+    hass.states.async_set(guest, "on")
+    await run(hass, tuesday_noon, 1)
+    assert planner.plans[bureau].now.target_c == 19
 
 
 async def test_a_setting_survives_a_reload(hass, tuesday_noon):
