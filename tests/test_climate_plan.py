@@ -175,12 +175,22 @@ def test_cowork_keeps_the_bureau_off_even_home() -> None:
     assert target(plans["bureau"], at(TUESDAY, 10)) is None
 
 
-def test_with_a_guest_the_bureau_lives_as_the_parents_room() -> None:
+def test_with_a_guest_on_holiday_the_bureau_holds_19_all_day() -> None:
+    plans = plan(at(TUESDAY, 0, 30), guest=True, holiday_today=True)
+    assert [target(plans["bureau"], at(TUESDAY, hour)) for hour in (1, 7, 10, 14, 18, 23)] == [19] * 6
+
+
+def test_with_a_guest_on_a_school_day_the_bureau_is_off_by_day() -> None:
     plans = plan(at(TUESDAY, 0, 30), guest=True)
-    for hour in (1, 5, 10, 14, 18, 23):
-        assert target(plans["bureau"], at(TUESDAY, hour)) == target(
-            plans["parents"], at(TUESDAY, hour))
-    assert target(plans["bureau"], at(TUESDAY, 1)) == 19
+    assert (target(plans["bureau"], at(TUESDAY, 1)), target(plans["bureau"], at(TUESDAY, 10)),
+            target(plans["bureau"], at(TUESDAY, 23))) == (19, 16, 19)
+
+
+def test_the_children_out_do_not_cool_the_guest() -> None:
+    plans = plan(at(TUESDAY, 9), guest=True, holiday_today=True,
+                 kids_away=(work(TUESDAY, (8, 0), (20, 0)),))
+    assert (target(plans["bureau"], at(TUESDAY, 12)),
+            target(plans["malo"], at(TUESDAY, 12))) == (19, 16)
 
 
 def test_with_a_guest_rouge_does_not_cool_the_bureau() -> None:

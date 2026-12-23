@@ -8,8 +8,9 @@ Built in quarter-hours from :mod:`logic.occupancy`, then two passes:
   there (its learned heating speed, from the temperature it will have
   drifted to by then), plus a quarter-hour: warm *at* 17:00, not after.
   The bureau never anticipates: it starts when I am back.
-* **guest** — a guest sleeping in the bureau makes it a bedroom, day and
-  night: no work heating, no Rouge cut.
+* **guest** — a guest sleeping in the bureau makes it a child's room: 19 °C
+  day and night off school, no work heating, no Rouge cut. The children's own
+  outings do not count.
 * **trip** — away on holiday every room holds the frost guard. Warmer on the
   surplus of a full battery (now only: a surplus is not planned), then held
   while the battery stays above ``trip_hold_soc_pct`` and the sun produces:
@@ -179,7 +180,9 @@ def bedroom_want(at: datetime, occ: Occupancy, kids: bool,
     if occ.absence(at, STEP) >= timedelta(hours=settings.long_absence_h):
         return Want(settings.bedroom_floor_c, "absence longue")
     if kids:
-        return _kids_room(at, occ, morning)
+        if any(span.covers(at) for span in occ.inputs.kids_away):
+            return Want(settings.bedroom_floor_c, "enfants dehors")
+        return _kids_room(at, occ, morning, "enfants à la maison")
     if _night(at, occ, morning):
         return Want(settings.bedroom_c, "nuit")
     # The parents' room is only lived in at night, weekends included (12/12).
@@ -198,12 +201,19 @@ def _night(at: datetime, occ: Occupancy, morning: dict[date, datetime] | None) -
             or at < morning_end(at.date(), occ, morning))
 
 
-def _kids_room(at: datetime, occ: Occupancy, morning: dict[date, datetime] | None) -> Want:
-    """Off from the morning on a school day until they are back, and while
-    their calendar has them out; 19 °C otherwise."""
+def guest_want(at: datetime, occ: Occupancy,
+               morning: dict[date, datetime] | None = None) -> Want:
+    """The bureau with a guest: a child's room, whatever the children do."""
+    if occ.absence(at, STEP) >= timedelta(hours=occ.settings.long_absence_h):
+        return Want(occ.settings.bedroom_floor_c, "absence longue")
+    return _kids_room(at, occ, morning, "invité")
+
+
+def _kids_room(at: datetime, occ: Occupancy, morning: dict[date, datetime] | None,
+               day_reason: str) -> Want:
+    """Off from the morning on a school day until they are back; 19 °C
+    otherwise."""
     settings, day = occ.settings, at.date()
-    if any(span.covers(at) for span in occ.inputs.kids_away):
-        return Want(settings.bedroom_floor_c, "enfants dehors")
     if occ.school_day(day) and morning_end(day, occ, morning) <= at < occ.kids_back(day):
         return Want(settings.bedroom_floor_c, "école")
     if _night(at, occ, morning):
@@ -212,7 +222,7 @@ def _kids_room(at: datetime, occ: Occupancy, morning: dict[date, datetime] | Non
     # minding them on a Wednesday counts through the house's presence).
     if not occ.home(at):
         return Want(settings.bedroom_floor_c, "maison vide")
-    return Want(settings.bedroom_c, "enfants à la maison")
+    return Want(settings.bedroom_c, day_reason)
 
 
 def want(role: str, at: datetime, occ: Occupancy, energy: Energy,
@@ -221,8 +231,8 @@ def want(role: str, at: datetime, occ: Occupancy, energy: Energy,
         wanted = trip_want(at, occ, energy)
     elif role == SALON:
         wanted = salon_want(at, occ, energy)
-    elif role == BUREAU and not occ.inputs.guest:
-        wanted = bureau_want(at, occ)
+    elif role == BUREAU:
+        wanted = guest_want(at, occ, morning) if occ.inputs.guest else bureau_want(at, occ)
     else:
         wanted = bedroom_want(at, occ, kids=role == KIDS, morning=morning)
     return cleaning_want(wanted, occ.settings, energy) if occ.cleaning(at) else wanted

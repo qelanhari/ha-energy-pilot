@@ -729,7 +729,8 @@ would fight over the same zones.
   to 1 °C under its target only (21 °C), the last degree once someone is
   back: the full 22 °C started 2 h 15 ahead of an empty house (17/12).
 - **Guest** (`guest_entity`, Options): while it is on, the bureau follows the
-  parents' room, day and night — no work heating, no Rouge cut.
+  children's rooms (≥ 0.33.1) — 19 °C day and night off school, off during
+  school hours, no work heating, no Rouge cut. Their own outings do not count.
 - **Rouge**: 06:00–22:00, salon and bureau −1 °C, −2 °C while the battery is
   below the old automation's trajectory; the salon preheated to 22 °C in
   off-peak from 04:00. Bedrooms never.
