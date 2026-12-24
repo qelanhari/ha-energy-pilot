@@ -388,6 +388,39 @@ async def test_a_manual_boost_lights_the_boost_only(hass, noon):
     assert [c.data["value"] for c in set_value if c.data["entity_id"] == BOOST] == [1.0, 0.0]
 
 
+async def test_a_boost_behind_a_switch_is_turned_on_and_off(hass, noon):
+    """The io card's boost is a switch, Overkiz's a number of days."""
+    boost = "switch.boost_chauffe_eau"
+    sunny_noon(hass, export_w=0)
+    hass.states.async_set(boost, "off")
+    turn_on, turn_off, _ = await mocked(hass)
+    entry = await setup_entry(hass, ROUTER | {CONF_BOOST: boost})
+    router = hass.data[DOMAIN][entry.entry_id].router
+    await drive(hass, entry)
+    await router.async_set_water_mode("boost")
+    await run(hass, noon, minutes=2)
+    assert len([c for c in turn_on if c.data["entity_id"] == boost]) == 1
+
+    await router.async_set_water_mode("auto")
+    await run(hass, noon, minutes=2)
+    assert len([c for c in turn_off if c.data["entity_id"] == boost]) == 1
+
+
+async def test_a_switch_boost_cut_by_hand_is_not_set_again(hass, noon):
+    boost = "switch.boost_chauffe_eau"
+    sunny_noon(hass, export_w=0)
+    hass.states.async_set(boost, "off")
+    turn_on, _, _ = await mocked(hass)
+    entry = await setup_entry(hass, ROUTER | {CONF_BOOST: boost})
+    water = hass.data[DOMAIN][entry.entry_id].router.memory.water
+    await drive(hass, entry)
+    water.boost_requested, water.boost_seen_on = True, True
+    water.boost_until = dt_util.utcnow() + timedelta(hours=1)
+    await run(hass, noon, minutes=5)
+    assert [c for c in turn_on if c.data["entity_id"] == boost] == []
+    assert water.refused_on == dt_util.now().date()
+
+
 async def test_a_forced_heat_is_never_cancelled_by_the_router(hass, noon):
     sunny_noon(hass, export_w=2500)
     _, _, set_value = await mocked(hass)

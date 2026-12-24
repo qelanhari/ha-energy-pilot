@@ -377,10 +377,10 @@ class SolarRouter:
             hours_to_morning=_hours_until(local, MORNING_DEADLINE),
             expected_usage_kwh=usage, capacity_l=TANK_CAPACITY_L)
         contactor_on = self._is_on(CONF_CONTACTOR) is True
-        if memory.boost_observed(local.date(), self._float(CONF_BOOST)):
+        if memory.boost_observed(local.date(), self._read.boost()):
             _LOGGER.info("Routeur : boost coupé par quelqu'un d'autre — "
                          "plus de chauffe de jour aujourd'hui")
-        boost_running = (self._float(CONF_BOOST) or 0.0) > 0.5
+        boost_running = (self._read.boost() or 0.0) > 0.5
         boost = boost_running or (contactor_on and memory.boost_requested)
         abundant = water_load.abundant_surplus_for_boost(smoothed, heater_w, thr)
         usable_hold, usable_tomorrow = self._solar_usable(local, heater_w + yielded_w - smoothed)
@@ -479,7 +479,7 @@ class SolarRouter:
     async def _drive_boost(self, boost: bool, reason: str) -> None:
         """Turn our boost on or off; never cancel one somebody else set."""
         memory = self.memory.water
-        current = self._float(CONF_BOOST)
+        current = self._read.boost()
         running = current is not None and current > 0.5
         if boost:
             if running and not memory.boost_requested:
@@ -490,9 +490,7 @@ class SolarRouter:
                 memory.boost_set_at = dt_util.utcnow()
             memory.boost_requested = True
             if not running:
-                await self._call("number", "set_value",
-                                 {"entity_id": self._entity(CONF_BOOST), "value": BOOST_DAYS},
-                                 reason)
+                await self._write_boost(True, reason)
             return
         if not memory.boost_requested:
             return
@@ -506,8 +504,18 @@ class SolarRouter:
             return
         memory.boost_requested = False
         if running:
+            await self._write_boost(False, reason)
+
+    async def _write_boost(self, boost: bool, reason: str) -> None:
+        """Write the boost, as days (Overkiz) or as a switch (io card)."""
+        entity = self._entity(CONF_BOOST)
+        if entity.startswith("switch."):
+            await self._call("switch", "turn_on" if boost else "turn_off",
+                             {"entity_id": entity}, reason)
+        else:
             await self._call("number", "set_value",
-                             {"entity_id": self._entity(CONF_BOOST), "value": 0.0}, reason)
+                             {"entity_id": entity, "value": BOOST_DAYS if boost else 0.0},
+                             reason)
 
     async def async_force_heat(self) -> None:
         """One boost of the Atlantic, a day long, left to end on its own.
@@ -516,9 +524,7 @@ class SolarRouter:
         touched — the boost heats by itself.
         """
         if self._entity(CONF_BOOST):
-            await self._call("number", "set_value",
-                             {"entity_id": self._entity(CONF_BOOST), "value": BOOST_DAYS},
-                             "chauffe forcée à la demande")
+            await self._write_boost(True, "chauffe forcée à la demande")
 
     async def async_launch_skim(self) -> None:
         """A v3 skim now if the sun allows, its cooldown waived."""

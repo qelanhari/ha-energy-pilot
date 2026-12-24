@@ -141,6 +141,8 @@ ANY_SENSOR = selector.EntitySelector(selector.EntitySelectorConfig(domain="senso
 RAIN = selector.EntitySelector(selector.EntitySelectorConfig(
     domain=["binary_sensor", "input_boolean"]))
 SWITCH = selector.EntitySelector(selector.EntitySelectorConfig(domain="switch"))
+BOOST = selector.EntitySelector(
+    selector.EntitySelectorConfig(domain=["switch", "number"]))
 NUMBER = selector.EntitySelector(selector.EntitySelectorConfig(domain="number"))
 BINARY = selector.EntitySelector(selector.EntitySelectorConfig(domain="binary_sensor"))
 LIGHT = selector.EntitySelector(selector.EntitySelectorConfig(domain="light"))
@@ -281,7 +283,7 @@ class ApplianceWatchOptionsFlow(OptionsFlow):
 
         entry = self.config_entry
         entities = (
-            (CONF_CONTACTOR, SWITCH), (CONF_BOOST, NUMBER),
+            (CONF_CONTACTOR, SWITCH), (CONF_BOOST, BOOST),
             (CONF_TANK_TOP, TEMPERATURE), (CONF_TANK_MIDDLE, TEMPERATURE),
             (CONF_HEATER_POWER, selector.EntitySelector(POWER_SENSOR)),
             (CONF_HEATER_ENERGY, ENERGY), (CONF_GARAGE_TEMP, TEMPERATURE),

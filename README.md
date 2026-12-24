@@ -285,7 +285,8 @@ automatic logic:
 - **Mode de la piscine**: auto, winter, summer (forced, whatever the water),
   off, speed 1, 2 or 3.
 - **Chauffe forcée (boost)**: one day of the Atlantic's boost, ending on its
-  own. The router never cancels a boost it did not set — and always cancels
+  own. The boost is a duration in days (Overkiz) or a switch (io-homecontrol
+  card, ≥ 0.34.0). The router never cancels a boost it did not set — and always cancels
   its own once its cycle ends, or it would heat on alone, on the grid.
 - **Lancer un écumage**: a v3 session now if the sun pays for it, cooldown
   and 5-minute dwell waived.

@@ -61,7 +61,7 @@
         "description": "Surplus goes to the water heater first, then the pool pump. The router only observes until its « Driving » switch is on: turn dhwp_smart and pool_pump off first.",
         "data": {
           "water_contactor_entity": "Water heater: contactor (signal)",
-          "water_boost_entity": "Water heater: boost duration (Cozytouch)",
+          "water_boost_entity": "Water heater: boost (switch, or duration in days)",
           "water_tank_top_entity": "Water heater: top probe",
           "water_tank_middle_entity": "Water heater: middle probe",
           "water_heater_power_entity": "Water heater: heat pump power",

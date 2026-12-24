@@ -61,7 +61,7 @@
         "description": "Le surplus va d'abord au chauffe-eau, puis à la pompe piscine. Le routeur observe sans rien piloter tant que l'interrupteur « Pilotage » est éteint : coupez dhwp_smart et pool_pump avant de l'allumer.",
         "data": {
           "water_contactor_entity": "Chauffe-eau : contacteur (signal)",
-          "water_boost_entity": "Chauffe-eau : durée du boost (Cozytouch)",
+          "water_boost_entity": "Chauffe-eau : boost (interrupteur, ou durée en jours)",
           "water_tank_top_entity": "Chauffe-eau : sonde haute",
           "water_tank_middle_entity": "Chauffe-eau : sonde du milieu",
           "water_heater_power_entity": "Chauffe-eau : puissance de la pompe à chaleur",

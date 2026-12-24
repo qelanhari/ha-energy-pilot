@@ -25,7 +25,6 @@ from homeassistant.util import dt as dt_util
 
 from .battery_manager import BatteryManager
 from .const import (
-    CONF_BOOST,
     CONF_CAR_AMPS,
     CONF_CAR_BUDGET,
     CONF_CAR_MAX_AMPS,
@@ -192,7 +191,7 @@ class CarManager:
             battery_charging=self.battery.slot_charging,
             battery_starts_at=self.battery.charge_start(local) if self.battery.driving else None,
             heater_on=(self._read.is_on(CONF_CONTACTOR) is True
-                       or (self._read.number(CONF_BOOST) or 0.0) > 0.5),
+                       or (self._read.boost() or 0.0) > 0.5),
             heater_waiting=router.memory.water.hc_deferred is not None,
             heater_expected=middle is None or middle < floor,
             heater_w=water.heater_power_w if water else None,

@@ -11,7 +11,7 @@ from typing import Any
 
 from homeassistant.config_entries import ConfigEntry
 
-from .const import entry_value
+from .const import CONF_BOOST, entry_value
 from .logic.residual import to_watts
 
 # Reads one entity's state, or None when it has nothing to say.
@@ -34,6 +34,13 @@ class Readings:
             return float(state.state) if state is not None else None
         except ValueError:
             return None
+
+    def boost(self) -> float | None:
+        """The water heater's boost: a number of days (Overkiz) or a switch (io card)."""
+        if (self.entity(CONF_BOOST) or "").startswith("switch."):
+            running = self.is_on(CONF_BOOST)
+            return None if running is None else float(running)
+        return self.number(CONF_BOOST)
 
     def total(self, key: str) -> float | None:
         """One entity or several, summed; None if none or any is unread."""
