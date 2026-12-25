@@ -7,6 +7,8 @@ Built in quarter-hours from :mod:`logic.occupancy`, then two passes:
 * **preheat** — a rise is moved earlier by the time the room needs to get
   there (its learned heating speed, from the temperature it will have
   drifted to by then), plus a quarter-hour: warm *at* 17:00, not after.
+  Once started it runs until that rise, even warm enough before: stopping
+  drops the room back to its night setpoint for a few minutes (25/12).
   The bureau never anticipates: it starts when I am back.
 * **guest** — a guest sleeping in the bureau makes it a child's room: 19 °C
   day and night off school, no work heating, no Rouge cut. The children's own
@@ -63,6 +65,8 @@ class Want:
     ready_c: float | None = None
     # Whether a rise is preheated (not the bureau: it starts when I am back).
     anticipate: bool = True
+    # A preheat: the rise it runs for.
+    preheat_for: datetime | None = None
 
 
 @dataclass(frozen=True)
@@ -301,11 +305,24 @@ def _simulate(temp_c: float, wants: list[Want], room: Room, outdoor_c: float,
     return temp_c
 
 
-def _preheat(slots: list[datetime], wants: list[Want], room: Room,
-             outdoor_c: float | None) -> list[Want]:
+def _preheat_start(i: int, ready_c: float, out: list[Want], room: Room,
+                   outdoor_c: float | None) -> int | None:
+    """The slot where the rise at ``i`` must start; None if none is needed."""
     if room.temp_c is None or outdoor_c is None:
-        return wants
+        return None
     rate = room.rate_c_h or FALLBACK_RATE_C_H
+    reached = _simulate(room.temp_c, out, room, outdoor_c, i)
+    start = i
+    for _ in range(2):  # the temperature where the preheat starts, then again
+        lead = (max(ready_c - reached, 0) / rate) * 3600 + PREHEAT_MARGIN.total_seconds()
+        start = max(1, i - int(lead // STEP.total_seconds()))
+        reached = _simulate(room.temp_c, out, room, outdoor_c, start)
+    return start if ready_c - reached > 0.2 else None
+
+
+def _preheat(slots: list[datetime], wants: list[Want], room: Room,
+             outdoor_c: float | None, running_for: datetime | None = None) -> list[Want]:
+    """``running_for``: the rise a preheat already under way runs for."""
     out = list(wants)
     for i in range(1, len(slots)):
         rise = out[i].target_c
@@ -313,21 +330,16 @@ def _preheat(slots: list[datetime], wants: list[Want], room: Room,
         if rise is None or not out[i].anticipate or (before is not None and before >= rise):
             continue
         ready = min(out[i].ready_c or rise, rise)
-        reached = _simulate(room.temp_c, out, room, outdoor_c, i)
-        start = i
-        for _ in range(2):  # the temperature where the preheat starts, then again
-            lead = (max(ready - reached, 0) / rate) * 3600 + PREHEAT_MARGIN.total_seconds()
-            start = max(1, i - int(lead // STEP.total_seconds()))
-            reached = _simulate(room.temp_c, out, room, outdoor_c, start)
-        if ready - reached <= 0.2:
+        start = (1 if slots[i] == running_for
+                 else _preheat_start(i, ready, out, room, outdoor_c))
+        if start is None:
             continue
-        reason = f"préchauffe pour {slots[i]:%H:%M} ({out[i].reason})"
-        for j in range(start, i):
+        preheat = Want(rise, f"préchauffe pour {slots[i]:%H:%M} ({out[i].reason})",
+                       preheat_for=slots[i])
+        for j in range(0 if start <= 1 else start, i):
             current = out[j].target_c
             if current is None or current < rise:
-                out[j] = Want(rise, reason)
-        if start <= 1 and (out[0].target_c is None or out[0].target_c < rise):
-            out[0] = Want(rise, reason)
+                out[j] = preheat
     return out
 
 
@@ -355,8 +367,12 @@ def _compress(slots: list[datetime], wants: list[Want], now: datetime) -> ZonePl
 
 
 def plan_house(now: datetime, occ: Occupancy, rooms: Mapping[str, Room],
-               energy: Energy) -> dict[str, ZonePlan]:
-    """Each zone's steps from ``now`` (the first one in force now)."""
+               energy: Energy, previous: Mapping[str, ZonePlan] | None = None
+               ) -> dict[str, ZonePlan]:
+    """Each zone's steps from ``now`` (the first one in force now).
+
+    ``previous``: the plan before this one, whose running preheats go on.
+    """
     slots = _slots(now)
     plans: dict[str, ZonePlan] = {}
     morning: dict[date, datetime] = {}
@@ -366,7 +382,9 @@ def plan_house(now: datetime, occ: Occupancy, rooms: Mapping[str, Room],
         if not (room.role == BUREAU and occ.inputs.guest):
             wants = _cut(slots, wants, room.role, energy, occ.settings, now)
         if not energy.cooling:
-            wants = _preheat(slots, wants, room, energy.outdoor_c)
+            before = (previous or {}).get(zone)
+            wants = _preheat(slots, wants, room, energy.outdoor_c,
+                             before.now.preheat_for if before else None)
         if room.role == SALON:
             morning = _salon_mornings(slots, wants, occ)
         plans[zone] = _compress(slots, wants, now)

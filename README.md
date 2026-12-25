@@ -726,7 +726,8 @@ would fight over the same zones.
   Its lights all out after 20:00 (TV not playing) is bedtime.
 - **Preheat**: a rise starts early by what the room needs, from the
   temperature it will have drifted to — its learned heating speed (0.7 °C/h
-  until learned) — plus a quarter-hour. A return to the salon is preheated
+  until learned) — plus a quarter-hour. Once started it runs until the rise
+  it is for (≥ 0.34.1), unless that rise moves. A return to the salon is preheated
   to 1 °C under its target only (21 °C), the last degree once someone is
   back: the full 22 °C started 2 h 15 ahead of an empty house (17/12).
 - **Guest** (`guest_entity`, Options): while it is on, the bureau follows the

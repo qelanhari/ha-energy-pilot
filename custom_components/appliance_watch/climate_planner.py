@@ -291,7 +291,8 @@ class ClimatePlanner:
         energy = self._energy()
         self.trip_warm = self.away and trip_warm(self.trip_warm, energy, self.settings)
         energy = replace(energy, trip_warm=self.trip_warm)
-        self.plans = plan_house(local, self.occupancy, self._rooms(), energy)
+        self.plans = plan_house(local, self.occupancy, self._rooms(), energy,
+                                previous=self.plans)
 
     def _rooms(self) -> dict[str, Room]:
         rooms = {}

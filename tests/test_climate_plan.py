@@ -135,6 +135,47 @@ def test_salon_needs_only_20_by_the_wake() -> None:
             target(plans["salon"], at(TUESDAY, 6, 30))) == (19, 22)
 
 
+def salon_at(now: datetime, temp_c: float | None, previous: dict[str, ZonePlan] | None = None,
+             **inputs: object) -> dict[str, ZonePlan]:
+    values: dict[str, object] = {"home": True, "home_since": None, "me_home": True,
+                                 "workday_today": True,
+                                 "chloe_work": (work(TUESDAY, (10, 30), (18, 0)),)}
+    values.update(inputs)
+    occ = Occupancy(now, HouseInputs(**values), NO_CLEANER)  # type: ignore[arg-type]
+    rooms = {"salon": Room(SALON, temp_c=temp_c, rate_c_h=0.8, loss_per_h=0.02)}
+    return plan_house(now, occ, rooms, Energy(outdoor_c=6.0), previous=previous)
+
+
+def test_a_running_preheat_does_not_stop_once_nearly_warm() -> None:
+    """25/12: at 19.9 °C at 07:09 the salon fell back to 19 °C for 20 min."""
+    started = salon_at(at(TUESDAY, 6, 30), 19.4)
+    later = salon_at(at(TUESDAY, 7, 9), 19.9, started)
+    assert (started["salon"].now.target_c, later["salon"].now.target_c) == (22, 22)
+
+
+def test_a_running_preheat_survives_an_unread_thermostat() -> None:
+    started = salon_at(at(TUESDAY, 6, 30), 19.4)
+    assert salon_at(at(TUESDAY, 7, 9), None, started)["salon"].now.target_c == 22
+
+
+def test_a_preheat_not_started_is_not_forced() -> None:
+    idle = salon_at(at(TUESDAY, 6, 30), 20.5)
+    assert salon_at(at(TUESDAY, 6, 45), 20.4, idle)["salon"].now.target_c == 19
+
+
+def test_a_running_preheat_hands_over_to_the_wake() -> None:
+    started = salon_at(at(TUESDAY, 7, 15), 19.4)
+    assert salon_at(at(TUESDAY, 7, 30), 20.1, started)["salon"].now.reason == "lever 07:30"
+
+
+def test_a_running_preheat_stops_when_its_rise_moves_away() -> None:
+    """Chloé's work found to start later: judged afresh."""
+    early = salon_at(at(TUESDAY, 5, 15), 19.4,
+                     chloe_work=(work(TUESDAY, (8, 0), (14, 0)),))
+    moved = salon_at(at(TUESDAY, 5, 30), 19.9, early)
+    assert (early["salon"].now.target_c, moved["salon"].now.target_c) == (22, 19)
+
+
 def test_bedrooms_night_ends_at_06_even_if_the_salon_starts_later() -> None:
     """Off, they lose 0-0.5 °C by 07:30: not worth a restart at peak price."""
     plans = plan(at(TUESDAY, 1), chloe_work=(work(TUESDAY, (10, 30), (18, 0)),))
