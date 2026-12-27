@@ -106,6 +106,10 @@ class Inputs:
     hc_rearm: "Decision | None" = None
     # ROUTEUR: away on holiday — the sun's surplus only, battery first.
     vacation: bool = False
+    # ROUTEUR: back from holiday today (or tomorrow, on the eve's night): hot
+    # water by then — from the night, unless the sun alone can do it.
+    returning: bool = False
+    return_sun_fills: bool = False
     # ROUTEUR: the battery at its ceiling; None without a battery read.
     battery_full: bool | None = None
     # ROUTEUR: the cleaner comes this morning: the tank middle she needs by
@@ -441,6 +445,33 @@ def _cleaning_fill(i: Inputs, mid: float, checkpoint: str) -> Decision | None:
     )
 
 
+def _return_checkpoint(i: Inputs, thr: Thresholds, mid: float) -> Decision | None:
+    """The night before the return from holiday: filled below the main floor,
+    unless the day's sun alone does it (`day_heat` then starts at its earliest).
+
+    Rouge or an unread colour: that sun is locked, the night fills.
+    """
+    now_t, tol = i.now.time(), thr.hc_checkpoint_tolerance_min
+    if _near(now_t, thr.hc_main_time, tol):
+        at, level = "01:00", mid
+    elif _near(now_t, thr.hc_last_chance_time, tol):
+        projected = _projected_middle_at_hc_end(i, thr)
+        at, level = "03:30", mid if projected is None else projected
+    else:
+        return None
+    first = _rouge_eve_fill(i, thr, mid, at) or _cleaning_fill(i, level, at)
+    if first is not None:
+        return first
+    if level >= thr.hc_main_floor_c or (i.return_sun_fills
+                                        and not maybe_rouge(i.tempo_next_color)):
+        return None
+    return Decision(
+        True, False,
+        f"HC {at} retour de vacances · tank_middle {level:.1f}°C < "
+        f"{thr.hc_main_floor_c:.0f}°C et soleil insuffisant avant le retour",
+        "heat_hc")
+
+
 def _cleaning_checkpoint(i: Inputs, thr: Thresholds) -> Decision | None:
     """Away, the cleaner's fill alone: no Rouge eve, no comfort floor."""
     if i.tank_middle_c is None:
@@ -513,6 +544,8 @@ def _hc_checkpoint_action(i: Inputs, thr: Thresholds) -> Decision | None:
     # The 01:00 hedges below need a positive budget; the floor checks don't —
     # the budget comes from the top probe, which stays at target while the
     # middle cools below the floor (2026-10-08: budget 0, middle 47.9 °C).
+    if i.returning:
+        return _return_checkpoint(i, thr, mid)
     outdoor_cold = (
         i.energy_needed_kwh > 0
         and i.outdoor_c is not None

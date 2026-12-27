@@ -56,6 +56,7 @@ from .const import (
 )
 from .forecast_source import SolarForecastSource
 from .logic.battery_control import BatteryView, is_peak, router_grid_w
+from .logic.day_heat import sun_fills
 from .logic.loads import pool as pool_load
 from .logic.loads import water_heater as water_load
 from .logic.pattern import expected_kwh_for_day
@@ -129,6 +130,8 @@ class SolarRouter:
         # Set by the clim planner before each tick: away on holiday, and the
         # tank middle the cleaner needs this morning (None: not her day).
         self.vacation = False
+        # Back today, or tomorrow once the eve's night began.
+        self.returning = False
         self.cleaning_floor_c: float | None = None
 
     # ------------------------------------------------------------ settings
@@ -351,6 +354,15 @@ class SolarRouter:
                                              surplus_w, pv, thr.surplus_safety_margin_w),
                 tomorrow)
 
+    def _return_sun_fills(self, local: datetime, thr: water_load.Thresholds) -> bool:
+        """The return day's sun: today's once past midnight."""
+        if self.sky is None:
+            return False
+        dawn = local.replace(hour=thr.hc_end_time.hour, minute=0, second=0, microsecond=0)
+        if local.hour >= 12:
+            dawn += timedelta(days=1)
+        return sun_fills(self.sky, dawn, self._float(CONF_TANK_MIDDLE), thr)
+
     def _water_inputs(self, local: datetime, grid_raw: float,
                       smoothed: float, yielded_w: float = 0.0) -> water_load.Inputs:
         memory, thr = self.memory.water, self.water_thresholds()
@@ -412,7 +424,9 @@ class SolarRouter:
             boost_until=memory.boost_until,
             grid_import_w=grid_raw, hc_deferred=memory.hc_deferred,
             hc_rearm=memory.hc_rearm,
-            vacation=self.vacation, cleaning_floor_c=self.cleaning_floor_c,
+            vacation=self.vacation, returning=self.returning,
+            return_sun_fills=self.returning and self._return_sun_fills(local, thr),
+            cleaning_floor_c=self.cleaning_floor_c,
             day_heat_refused=memory.refused_on == local.date(),
         )
 

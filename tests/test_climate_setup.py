@@ -206,6 +206,25 @@ async def test_someone_home_cancels_the_trip(hass, tuesday_noon):
             coordinator.battery.vacation_night) == (False, False, False)
 
 
+@pytest.mark.parametrize("utc, solar_only, returning", [
+    ("2026-12-14 20:30:00+00:00", True, False),   # 21:30, the eve
+    ("2026-12-14 21:30:00+00:00", False, True),   # 22:30, the eve
+    ("2026-12-15 11:00:00+00:00", False, True),   # the last day
+    ("2026-12-15 17:30:00+00:00", False, False),  # 18:30, past the return
+])
+async def test_hot_water_comes_back_the_night_before(hass, tuesday_noon, utc,
+                                                    solar_only, returning):
+    await hass.config.async_set_time_zone("Europe/Paris")
+    tuesday_noon.move_to(utc)
+    house(hass)
+    hass.states.async_set(PRESENCE, "off")
+    calendar(hass, [], (AWAY,))
+    entry = await setup_entry(hass, {**PLANNED, CONF_TRIP_CALENDAR: COMMUN})
+    await run(hass, tuesday_noon, 1)
+    router = hass.data[DOMAIN][entry.entry_id].router
+    assert (router.vacation, router.returning) == (solar_only, returning)
+
+
 async def test_an_unreadable_calendar_keeps_the_trip(hass, tuesday_noon):
     house(hass)
     hass.states.async_set(PRESENCE, "off")

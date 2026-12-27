@@ -132,6 +132,7 @@ class ClimatePlanner:
         self.trip: Trip | None = None  # the stay under way, else the next one
         self.away = False
         self.water_vacation = False
+        self.water_return = False
         self.trip_warm = False  # away, the rooms warmed on the sun
         self.where = Whereabouts()
         self.far = False  # everyone located far from home
@@ -258,9 +259,13 @@ class ClimatePlanner:
         self.water_vacation = (empty and water_start is not None
                                and water_start <= local < water_end)
         self.battery.vacation_night = self.water_vacation
-        self.battery.vacation = self.away
+        # From the eve's night to the return: hot water first, not the battery.
+        self.water_return = (empty and start is not None and self.vacation_mode == VACATION_AUTO
+                             and max(start, water_end) <= local < end)
+        self.battery.vacation = self.away and not self.water_return
         router = self.battery.router
         router.vacation = self.water_vacation
+        router.returning = self.water_return
         router.cleaning_floor_c = (self.settings.cleaning_water_c
                                    if cleaning_morning(local, self.settings) else None)
 

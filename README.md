@@ -746,7 +746,10 @@ would fight over the same zones.
   day at 18:00. **Acting now**, unlike the clim: until 22:00 the eve of the
   last day the water heater (in `auto`) runs on the sun's surplus alone, the
   battery is served before it, and its night plan neither charges from the
-  grid nor holds. The last stay read is kept (store) while the calendar
+  grid nor holds. **Hot water for the return** (≥ 0.35.0): the night before the
+  last day fills the tank below 48 °C at 01:00 / 03:30, unless that day's sun
+  alone fills it by 17:00; the heater then starts at the first window the sun
+  carries, before the battery. The last stay read is kept (store) while the calendar
   cannot be read.
 - **Cleaner** (Tuesday 09:00–12:00, holidays included): every room at least
   18 °C by 09:00 (at most 27 °C when cooling); the night before, the tank

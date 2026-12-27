@@ -148,6 +148,7 @@ class VacationSensor(ClimateEntity, BinarySensorEntity):
                 "du": trip.first_day.isoformat() if trip else None,
                 "retour": f"{trip.last_day.isoformat()} {back:%H:%M}" if trip else None,
                 "chauffe_eau_solaire_seul": planner.water_vacation,
+                "chauffe_eau_retour": planner.water_return,
                 "loin": planner.far,
                 "proche": planner.near,
                 "localisation": planner.where.band,

@@ -22,6 +22,7 @@ from logic.day_heat import (  # noqa: E402
     net_kwh,
     run_time,
     sun_alone_start,
+    sun_fills,
 )
 from logic.loads import water_heater as water_load  # noqa: E402
 from logic.solar_curve import POOL_BASELINE_W, Sky  # noqa: E402
@@ -579,3 +580,35 @@ def test_a_boost_cycle_is_planned_on_the_boosts_draw(thr):
     signal = planned_start(mild, at(10), timedelta(hours=1), at(17), thr, margin=1.2)
     boost = planned_start(mild, at(10), timedelta(hours=1), at(17), thr, draw_w=1000.0, margin=1.2)
     assert (signal[1], boost[1]) == (True, False)
+
+
+# ------------------------------------------------------- return from holiday
+
+
+def test_a_sunny_day_fills_a_cold_tank(thr):
+    assert sun_fills(sky(1500.0), at(6), 35.0, thr) is True
+
+
+def test_a_sun_too_weak_does_not_fill(thr):
+    assert sun_fills(sky(500.0), at(6), 35.0, thr) is False
+
+
+def test_a_sun_too_short_does_not_fill(thr):
+    assert sun_fills(sky(1500.0, hours=range(12, 15)), at(6), 35.0, thr) is False
+
+
+def test_an_unread_tank_is_not_trusted_to_the_sun(thr):
+    assert sun_fills(sky(1500.0), at(6), None, thr) is False
+
+
+def test_a_hot_tank_needs_no_sun(thr):
+    assert sun_fills(sky(), at(6), 54.5, thr) is True
+
+
+def test_the_return_day_starts_at_the_first_sun(cold, thr):
+    """A battery the day fills anyway makes the heater wait; not that day."""
+    morning = replace(cold, now=at(10))
+    day, room = sky(3000.0), dict(usable_kwh=3.0, capacity_kwh=4.0)
+    usual = decide(morning, thr, SUN, heat(**room), day)
+    returning = decide(morning, thr, SUN, heat(**room, asap=True), day)
+    assert (usual.signal_switch_on, returning.signal_switch_on) == (False, True)

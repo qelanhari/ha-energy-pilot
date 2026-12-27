@@ -1249,6 +1249,40 @@ class TestHolidays:
         assert d.signal_switch_on is False
 
 
+class TestReturnFromHoliday:
+    """The night before the return: hot water, by night or by the sun."""
+
+    @staticmethod
+    def _night(base, hour=1, minute=0, **changes):
+        now = base.now.replace(hour=hour, minute=minute)
+        return replace(base, **{"now": now, "is_hc": True, "returning": True,
+                                "tank_middle_c": 38.0, "tempo_next_color": "Bleu", **changes})
+
+    @pytest.mark.parametrize("hour, minute", [(1, 0), (3, 30)])
+    def test_a_dull_day_is_filled_at_night(self, base_inputs, thr, hour, minute):
+        d = decide(self._night(base_inputs, hour, minute), thr)
+        assert d.signal_switch_on and "retour" in d.reason
+
+    @pytest.mark.parametrize("hour, minute", [(22, 30), (1, 0), (3, 30)])
+    def test_a_sunny_day_is_left_to_the_sun(self, base_inputs, thr, hour, minute):
+        """Even below the comfort floor, and however cold outside."""
+        d = decide(self._night(base_inputs, hour, minute, return_sun_fills=True,
+                               outdoor_c=0.0, energy_needed_kwh=5.0), thr)
+        assert d.signal_switch_on is False
+
+    @pytest.mark.parametrize("colour", ["Rouge", None])
+    def test_a_locked_sun_does_not_count(self, base_inputs, thr, colour):
+        d = decide(self._night(base_inputs, return_sun_fills=True, tempo_next_color=colour), thr)
+        assert d.signal_switch_on is True
+
+    def test_a_hot_tank_waits(self, base_inputs, thr):
+        assert decide(self._night(base_inputs, tank_middle_c=52.0), thr).signal_switch_on is False
+
+    def test_the_cleaner_comes_first(self, base_inputs, thr):
+        d = decide(self._night(base_inputs, return_sun_fills=True, cleaning_floor_c=50.0), thr)
+        assert d.signal_switch_on and "ménage" in d.reason
+
+
 class TestSunStartWithTheBatteryCharging:
     """09/12: started at 14:01 on 1.29 kWh of sun for a 2 h hold; the
     battery, at 46 %, finished it."""

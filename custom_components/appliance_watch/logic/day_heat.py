@@ -181,6 +181,8 @@ class DayHeat:
     clim_w: ClimDraw | None = 0.0
     # The Atlantic's boost can be driven: short cycles are possible.
     boost: bool = False
+    # Back from holiday today: as soon as the sun carries the cycle.
+    asap: bool = False
 
 
 def need_kwh(middle_c: float | None, target_c: float) -> float | None:
@@ -308,6 +310,20 @@ def planned_start(sky: Sky, now: datetime, run: timedelta, deadline: datetime,
     return max(starts, key=lambda at: (round(net_kwh(sky, at, at + run, scale), 2), at)), False
 
 
+def sun_fills(sky: Sky, dawn: datetime, middle_c: float | None,
+              thr: water_load.Thresholds, deadline: time = DEADLINE) -> bool:
+    """Whether that day's sun alone fills the tank by the deadline, with the
+    margin a wait asks for. Unread probe: no."""
+    if middle_c is None:
+        return False
+    need = need_kwh(middle_c, thr.target_top_c)
+    if need is None:
+        return True
+    plan = planned_start(sky, dawn, run_time(need, thr), _deadline(dawn, deadline), thr,
+                         earliest=True, margin=WAIT_MARGIN)
+    return plan is not None and plan[1]
+
+
 def _too_early(i: water_load.Inputs, thr: water_load.Thresholds, ctx: DayHeat,
                sky: Sky | None, run: timedelta,
                draw_w: float | None = None, *, sun_now: bool = False
@@ -317,7 +333,7 @@ def _too_early(i: water_load.Inputs, thr: water_load.Thresholds, ctx: DayHeat,
         return None
     scale = _scale(ctx)
     heat = ((draw_w or thr.heater_nominal_w) / 1000) * run.total_seconds() / 3600
-    earliest = fills_today(sky, i.now, ctx, heat, scale) is False
+    earliest = ctx.asap or fills_today(sky, i.now, ctx, heat, scale) is False
     plan = planned_start(sky, i.now, run, _deadline(i.now, ctx.deadline), thr, scale,
                          earliest=earliest, draw_w=draw_w, margin=WAIT_MARGIN)
     if plan is None or plan[0] - i.now <= PLAN_SLACK:
@@ -588,6 +604,7 @@ __all__ = [
     "need_kwh",
     "planned_start",
     "short_run",
+    "sun_fills",
     "net_kwh",
     "owed_kwh",
     "run_time",
