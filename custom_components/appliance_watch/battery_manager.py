@@ -361,7 +361,7 @@ class BatteryManager:
                        round_trip=self.memory.eff.round_trip,
                        clim_w=self._clim_draw(local),
                        boost=bool(entry_value(self.entry, CONF_BOOST)),
-                       asap=self.router.returning)
+                       asap=self.router.return_at is not None)
         self.view = BatteryView(
             ac_w=self.power_w if self.measures_power else None,
             first=(self.vacation

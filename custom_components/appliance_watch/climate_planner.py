@@ -177,7 +177,9 @@ class ClimatePlanner:
         return {"reglages": settings_as_dict(self.settings), "vacances": self.vacation_mode,
                 "sejour": None if trip is None else {
                     "du": trip.first_day.isoformat(), "au": trip.last_day.isoformat(),
-                    "nom": trip.name},
+                    "nom": trip.name,
+                    "depart": trip.leaves.isoformat() if trip.leaves else None,
+                    "retour": trip.returns.isoformat() if trip.returns else None},
                 "lieux": self._places_as_dict(),
                 "journee": None if self._day is None else {
                     "jour": self._day[0], "mode": self._day[1]}}
@@ -265,7 +267,7 @@ class ClimatePlanner:
         self.battery.vacation = self.away and not self.water_return
         router = self.battery.router
         router.vacation = self.water_vacation
-        router.returning = self.water_return
+        router.return_at = end if self.water_return else None
         router.cleaning_floor_c = (self.settings.cleaning_water_c
                                    if cleaning_morning(local, self.settings) else None)
 
@@ -364,7 +366,9 @@ class ClimatePlanner:
             return ()
         start, end = self._away_span(local, self.settings.trip_back)
         trips = () if start is None else (Span(start, end),)
-        if self.far:  # return unknown: until someone is seen coming back
+        # Far, off the calendar: the return is unknown until someone is seen
+        # coming back. A stay under way says when: its hour is preheated.
+        if self.far and not any(span.covers(local) for span in trips):
             trips += (Span(local - timedelta(minutes=1), local + OPEN_TRIP),)
         return trips
 
@@ -600,14 +604,16 @@ def _trip_from_dict(data: Any) -> Trip | None:
     if not isinstance(data, dict):
         return None
     first, last = dt_util.parse_date(str(data.get("du"))), dt_util.parse_date(str(data.get("au")))
-    return Trip(first, last, str(data.get("nom", ""))) if first and last else None
+    if not first or not last:
+        return None
+    return Trip(first, last, str(data.get("nom", "")),
+                _when(data.get("depart")), _when(data.get("retour")))
 
 
 def _trip(event: dict[str, Any]) -> Trip | None:
-    """An all-day « Vacances … » event: its dates come without a time."""
-    begin, finish = (dt_util.parse_date(str(event.get(key) or ""))
-                     if "T" not in str(event.get(key) or "") else None
-                     for key in ("start", "end"))
+    """A « Vacances … » event: an all-day one's dates come without a time."""
+    begin, finish = (_when(text) if "T" in text else dt_util.parse_date(text)
+                     for text in (str(event.get(key) or "") for key in ("start", "end")))
     if begin is None or finish is None:
         return None
     return trip_of(str(event.get("summary", "")), begin, finish)

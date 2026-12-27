@@ -736,19 +736,20 @@ would fight over the same zones.
 - **Rouge**: 06:00–22:00, salon and bureau −1 °C, −2 °C while the battery is
   below the old automation's trajectory; the salon preheated to 22 °C in
   off-peak from 04:00. Bedrooms never.
-- **Holidays** (≥ 0.24.0): an all-day event « Vacances … » in the holiday
+- **Holidays** (≥ 0.24.0): an event « Vacances … » in the holiday
   calendar (Options), not « Vacances chloé » nor the school holidays, or
   « Mode vacances » on, and nobody home (presence or mine on cancels it).
   Every room holds 12 °C (off when cooling). Warmed to 20 °C once a full
   battery exports ≥ 1 000 W beyond the heater's claim, then held while the
   battery stays ≥ 80 %, the smoothed sun ≥ 500 W and the grid < 300 W: the
   climb from 12 °C draws ~3 kW, the battery covers it. Back warm on the last
-  day at 18:00. **Acting now**, unlike the clim: until 22:00 the eve of the
+  day at 18:00. An event with hours (≥ 0.36.0, over a night at least) gives
+  the departure and the return instead: warm at that hour. **Acting now**, unlike the clim: until 22:00 the eve of the
   last day the water heater (in `auto`) runs on the sun's surplus alone, the
   battery is served before it, and its night plan neither charges from the
   grid nor holds. **Hot water for the return** (≥ 0.35.0): the night before the
-  last day fills the tank below 48 °C at 01:00 / 03:30, unless that day's sun
-  alone fills it by 17:00; the heater then starts at the first window the sun
+  last day fills the tank below 42 °C at 22:30, 48 °C at 01:00 / 03:30, unless that day's sun
+  alone fills it by 17:00 (or the return, if earlier); the heater then starts at the first window the sun
   carries, before the battery. The last stay read is kept (store) while the calendar
   cannot be read.
 - **Cleaner** (Tuesday 09:00–12:00, holidays included): every room at least

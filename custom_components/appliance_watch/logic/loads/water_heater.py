@@ -449,10 +449,15 @@ def _return_checkpoint(i: Inputs, thr: Thresholds, mid: float) -> Decision | Non
     """The night before the return from holiday: filled below the main floor,
     unless the day's sun alone does it (`day_heat` then starts at its earliest).
 
-    Rouge or an unread colour: that sun is locked, the night fills.
+    Rouge or an unread colour: that sun is locked, the night fills. A tank
+    down for days starts at 22:30: from 25 °C it takes over five hours.
     """
     now_t, tol = i.now.time(), thr.hc_checkpoint_tolerance_min
-    if _near(now_t, thr.hc_main_time, tol):
+    if _near(now_t, thr.hc_rescue_time, tol):
+        if mid >= thr.hc_rescue_floor_c:
+            return None
+        at, level = "22:30", mid
+    elif _near(now_t, thr.hc_main_time, tol):
         at, level = "01:00", mid
     elif _near(now_t, thr.hc_last_chance_time, tol):
         projected = _projected_middle_at_hc_end(i, thr)

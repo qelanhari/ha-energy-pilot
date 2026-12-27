@@ -32,10 +32,39 @@ def test_not_a_trip(title: str) -> None:
     assert not is_trip(title)
 
 
-def test_all_day_only() -> None:
-    timed = trip_of("Vacances Bretagne", datetime(2026, 4, 25, 8, tzinfo=TZ),
-                    datetime(2026, 5, 3, 20, tzinfo=TZ))
-    assert timed is None
+LEAVES, RETURNS = datetime(2026, 4, 25, 12, tzinfo=TZ), datetime(2026, 5, 3, 16, tzinfo=TZ)
+
+
+def test_an_event_with_hours_gives_the_departure_and_the_return() -> None:
+    timed = trip_of("Vacances Bretagne", LEAVES, RETURNS)
+    assert timed is not None and timed.away(BACK, TZ) == (LEAVES, RETURNS)
+
+
+def test_an_hour_in_the_day_is_a_reminder() -> None:
+    assert trip_of("Vacances : réserver", LEAVES, LEAVES.replace(hour=13)) is None
+
+
+def test_half_timed_is_not_read() -> None:
+    assert trip_of("Vacances Bretagne", LEAVES, date(2026, 5, 3)) is None
+
+
+def test_home_between_two_trips_with_hours() -> None:
+    first = trip_of("Vacances Bretagne", LEAVES, RETURNS)
+    then = trip_of("Vacances Alpes", date(2026, 5, 4), date(2026, 5, 8))
+    assert merged([then, first]) == [first, then]
+
+
+def test_overlapping_trips_keep_the_last_return() -> None:
+    first = trip_of("Vacances Bretagne", LEAVES, RETURNS)
+    inside = trip_of("Vacances Brest", date(2026, 4, 28), date(2026, 5, 1))
+    assert merged([first, inside]) == [first]
+
+
+def test_same_last_day_the_known_hour_wins() -> None:
+    timed = trip_of("Vacances Bretagne", LEAVES, RETURNS)
+    all_day = trip_of("Vacances", date(2026, 4, 25), date(2026, 5, 4))
+    stay = merged([all_day, timed])
+    assert [(trip.leaves, trip.returns) for trip in stay] == [(LEAVES, RETURNS)]
 
 
 def test_end_is_exclusive() -> None:

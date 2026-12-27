@@ -9,7 +9,7 @@ import pytest
 
 pytest.importorskip("pytest_homeassistant")
 
-from datetime import timedelta
+from datetime import datetime, timedelta
 
 from homeassistant.setup import async_setup_component
 from homeassistant.util import dt as dt_util
@@ -522,3 +522,32 @@ async def test_a_car_charging_does_not_swell_the_house_profile(hass, noon):
     learned = router.memory.sky.house_w[slot]
     # 900 total − 160 pump − 2 laundry: the car left out, the base learned.
     assert learned == pytest.approx(before + 0.1 * (738 - before), abs=1.0)
+
+
+@pytest.mark.parametrize("utc, sensor, sun_kwh", [
+    ("2026-12-14 21:30:00+00:00", 9.0, 0.0),    # 22:30: tomorrow, the 15th
+    ("2026-12-15 00:00:00+00:00", 3.0, 0.0),    # 01:00: the 15th still, today now
+    ("2026-12-15 02:30:00+00:00", 3.0, 0.0),    # 03:30
+    ("2026-12-15 12:00:00+00:00", 9.0, 5.0),    # 13:00: the 16th
+])
+async def test_the_night_bets_on_the_day_about_to_dawn(hass, freezer, utc, sensor, sun_kwh):
+    """After midnight « tomorrow » was the day after the one about to dawn."""
+    from custom_components.appliance_watch.logic.solar_curve import Sky
+
+    await hass.config.async_set_time_zone("Europe/Paris")
+    freezer.move_to(utc)
+    sunny_noon(hass, export_w=0)
+    hass.states.async_set(TODAY, "3")
+    hass.states.async_set(TOMORROW, "9")
+    await mocked(hass)
+    entry = await setup_entry(hass, ROUTER)
+    router, local = hass.data[DOMAIN][entry.entry_id].router, dt_util.now()
+    router.sky = None
+    assert router._water_inputs(local, 0.0, 0.0).forecast_tomorrow_kwh == sensor
+    paris = local.tzinfo
+    dull, sunny = (datetime(2026, 12, day, tzinfo=paris) for day in (15, 16))
+    router.sky = Sky(curve={**{dull.replace(hour=h): 100.0 for h in range(9, 16)},
+                            **{sunny.replace(hour=h): 3000.0 for h in range(9, 16)}},
+                     house_w=tuple([300.0] * 24))
+    usable = router._water_inputs(local, 0.0, 0.0).solar_usable_tomorrow_kwh
+    assert (usable > 3) is (sun_kwh > 0)

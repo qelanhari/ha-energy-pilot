@@ -16,7 +16,7 @@ from __future__ import annotations
 import logging
 from collections import deque
 from dataclasses import dataclass, replace
-from datetime import datetime, time, timedelta
+from datetime import date, datetime, time, timedelta
 from typing import Any
 
 from homeassistant.config_entries import ConfigEntry
@@ -56,7 +56,7 @@ from .const import (
 )
 from .forecast_source import SolarForecastSource
 from .logic.battery_control import BatteryView, is_peak, router_grid_w
-from .logic.day_heat import sun_fills
+from .logic.day_heat import DEADLINE, sun_fills
 from .logic.loads import pool as pool_load
 from .logic.loads import water_heater as water_load
 from .logic.pattern import expected_kwh_for_day
@@ -130,8 +130,8 @@ class SolarRouter:
         # Set by the clim planner before each tick: away on holiday, and the
         # tank middle the cleaner needs this morning (None: not her day).
         self.vacation = False
-        # Back today, or tomorrow once the eve's night began.
-        self.returning = False
+        # When we are back, from the night before on; None otherwise.
+        self.return_at: datetime | None = None
         self.cleaning_floor_c: float | None = None
 
     # ------------------------------------------------------------ settings
@@ -332,7 +332,7 @@ class SolarRouter:
 
     def _solar_usable(self, local: datetime, surplus_w: float
                       ) -> tuple[float | None, float | None]:
-        """Sun the heater can count on: over a hold from now, and tomorrow.
+        """Sun the heater can count on: over a hold from now, and the next day's.
 
         The hold is judged from the panels' measured output when there is
         one; the forecast alone only speaks for tomorrow.
@@ -341,7 +341,7 @@ class SolarRouter:
             return None, None
         thr = self.water_thresholds()
         hold = timedelta(minutes=thr.signal_min_hold_minutes)
-        midnight = local.replace(hour=0, minute=0, second=0, microsecond=0) + timedelta(days=1)
+        midnight = datetime.combine(_next_solar_day(local), time(0), tzinfo=local.tzinfo)
         tomorrow = self.sky.usable_kwh(midnight, midnight + timedelta(days=1),
                                        thr.heater_nominal_w, thr.surplus_safety_margin_w)
         if self.sky.day_kwh(midnight.date()) is None:
@@ -354,14 +354,14 @@ class SolarRouter:
                                              surplus_w, pv, thr.surplus_safety_margin_w),
                 tomorrow)
 
-    def _return_sun_fills(self, local: datetime, thr: water_load.Thresholds) -> bool:
-        """The return day's sun: today's once past midnight."""
-        if self.sky is None:
+    def _return_sun_fills(self, thr: water_load.Thresholds) -> bool:
+        """The return day's sun alone fills the tank before we are back."""
+        if self.sky is None or self.return_at is None:
             return False
-        dawn = local.replace(hour=thr.hc_end_time.hour, minute=0, second=0, microsecond=0)
-        if local.hour >= 12:
-            dawn += timedelta(days=1)
-        return sun_fills(self.sky, dawn, self._float(CONF_TANK_MIDDLE), thr)
+        dawn = datetime.combine(self.return_at.date(), thr.hc_end_time,
+                                tzinfo=self.return_at.tzinfo)
+        return sun_fills(self.sky, dawn, self._float(CONF_TANK_MIDDLE), thr,
+                         min(DEADLINE, self.return_at.time()))
 
     def _water_inputs(self, local: datetime, grid_raw: float,
                       smoothed: float, yielded_w: float = 0.0) -> water_load.Inputs:
@@ -399,8 +399,10 @@ class SolarRouter:
         midnight = local.replace(hour=0, minute=0, second=0, microsecond=0)
         # The curve's totals, corrected by the learned bias, before the sensors.
         today_kwh = self.sky.day_kwh(midnight.date()) if self.sky else None
-        tomorrow_kwh = (self.sky.day_kwh((midnight + timedelta(days=1)).date())
-                        if self.sky else None)
+        next_day = _next_solar_day(local)
+        tomorrow_kwh = self.sky.day_kwh(next_day) if self.sky else None
+        tomorrow_sensor = (CONF_FORECAST_TODAY if next_day == local.date()
+                           else CONF_FORECAST_TOMORROW)
         return water_load.Inputs(
             now=local, mode=memory.mode,
             tank_top_c=top if top is not None else thr.target_top_c,
@@ -413,7 +415,7 @@ class SolarRouter:
             forecast_today_kwh=(today_kwh if today_kwh is not None
                                 else self._float(CONF_FORECAST_TODAY)),
             forecast_tomorrow_kwh=(tomorrow_kwh if tomorrow_kwh is not None
-                                   else self._float(CONF_FORECAST_TOMORROW)),
+                                   else self._float(tomorrow_sensor)),
             solar_usable_hold_kwh=usable_hold,
             solar_usable_tomorrow_kwh=usable_tomorrow,
             energy_needed_kwh=needed, cycle=memory.cycle,
@@ -424,8 +426,8 @@ class SolarRouter:
             boost_until=memory.boost_until,
             grid_import_w=grid_raw, hc_deferred=memory.hc_deferred,
             hc_rearm=memory.hc_rearm,
-            vacation=self.vacation, returning=self.returning,
-            return_sun_fills=self.returning and self._return_sun_fills(local, thr),
+            vacation=self.vacation, returning=self.return_at is not None,
+            return_sun_fills=self._return_sun_fills(thr),
             cleaning_floor_c=self.cleaning_floor_c,
             day_heat_refused=memory.refused_on == local.date(),
         )
@@ -575,6 +577,12 @@ class SolarRouter:
         self.hass.bus.async_fire(EVENT_ROUTER, {
             "service": f"{domain}.{service}", **data, "raison": reason})
         return True
+
+
+def _next_solar_day(local: datetime) -> date:
+    """Tomorrow — which, until off-peak ends at 06:00, is the day about to
+    dawn: the 01:00 and 03:30 checkpoints bet on its sun, not the day after's."""
+    return (local - timedelta(hours=6)).date() + timedelta(days=1)
 
 
 def _hours_until(local: datetime, deadline: time) -> float:

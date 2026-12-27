@@ -1258,7 +1258,7 @@ class TestReturnFromHoliday:
         return replace(base, **{"now": now, "is_hc": True, "returning": True,
                                 "tank_middle_c": 38.0, "tempo_next_color": "Bleu", **changes})
 
-    @pytest.mark.parametrize("hour, minute", [(1, 0), (3, 30)])
+    @pytest.mark.parametrize("hour, minute", [(22, 30), (1, 0), (3, 30)])
     def test_a_dull_day_is_filled_at_night(self, base_inputs, thr, hour, minute):
         d = decide(self._night(base_inputs, hour, minute), thr)
         assert d.signal_switch_on and "retour" in d.reason
@@ -1274,6 +1274,10 @@ class TestReturnFromHoliday:
     def test_a_locked_sun_does_not_count(self, base_inputs, thr, colour):
         d = decide(self._night(base_inputs, return_sun_fills=True, tempo_next_color=colour), thr)
         assert d.signal_switch_on is True
+
+    def test_a_tank_still_warm_waits_for_01h00(self, base_inputs, thr):
+        d = decide(self._night(base_inputs, 22, 30, tank_middle_c=45.0), thr)
+        assert d.signal_switch_on is False
 
     def test_a_hot_tank_waits(self, base_inputs, thr):
         assert decide(self._night(base_inputs, tank_middle_c=52.0), thr).signal_switch_on is False

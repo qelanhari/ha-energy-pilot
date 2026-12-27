@@ -142,11 +142,13 @@ class VacationSensor(ClimateEntity, BinarySensorEntity):
     @property
     def extra_state_attributes(self) -> dict[str, Any]:
         planner, trip = self.planner, self.planner.trip
-        back = planner.settings.trip_back
+        start, end = (trip.away(planner.settings.trip_back, dt_util.get_default_time_zone())
+                      if trip else (None, None))
         return {"mode": planner.vacation_mode,
                 "sejour": trip.name if trip else None,
-                "du": trip.first_day.isoformat() if trip else None,
-                "retour": f"{trip.last_day.isoformat()} {back:%H:%M}" if trip else None,
+                "du": (None if start is None else f"{start:%Y-%m-%d %H:%M}"
+                       if trip and trip.leaves else f"{start:%Y-%m-%d}"),
+                "retour": f"{end:%Y-%m-%d %H:%M}" if end else None,
                 "chauffe_eau_solaire_seul": planner.water_vacation,
                 "chauffe_eau_retour": planner.water_return,
                 "loin": planner.far,

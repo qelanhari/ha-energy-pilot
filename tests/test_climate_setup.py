@@ -1,6 +1,6 @@
 """Wiring of the clim planner: it reads, plans and shows — and writes nothing."""
 
-from datetime import time
+from datetime import datetime, time
 
 import pytest
 
@@ -8,6 +8,7 @@ pytest.importorskip("pytest_homeassistant")
 
 from homeassistant.util import dt as dt_util
 from homeassistant.core import ServiceCall, ServiceResponse, SupportsResponse
+from test_battery_setup import BATTERY, battery_ok
 from test_router_setup import run
 from test_setup import DATA, entity_id, setup_entry
 
@@ -27,6 +28,7 @@ from custom_components.appliance_watch.const import (
     CONF_ZONE_SALON,
     DOMAIN,
 )
+from custom_components.appliance_watch.logic.solar_curve import Sky
 
 SALON = "climate.zone_control_salon"
 MALO = "climate.zone_control_chambre_malo"
@@ -222,7 +224,103 @@ async def test_hot_water_comes_back_the_night_before(hass, tuesday_noon, utc,
     entry = await setup_entry(hass, {**PLANNED, CONF_TRIP_CALENDAR: COMMUN})
     await run(hass, tuesday_noon, 1)
     router = hass.data[DOMAIN][entry.entry_id].router
-    assert (router.vacation, router.returning) == (solar_only, returning)
+    assert (router.vacation, router.return_at is not None) == (solar_only, returning)
+
+
+TIMED = {"start": "2026-12-08T13:00:00+01:00", "end": "2026-12-15T16:00:00+01:00",
+         "summary": "Vacances Belambra"}
+
+
+@pytest.mark.parametrize("utc, away", [
+    ("2026-12-08 11:30:00+00:00", False),  # 12:30, before the departure
+    ("2026-12-08 12:30:00+00:00", True),
+    ("2026-12-15 14:30:00+00:00", True),   # 15:30
+    ("2026-12-15 15:30:00+00:00", False),  # 16:30, past the return
+])
+async def test_an_event_with_hours_is_followed(hass, tuesday_noon, utc, away):
+    await hass.config.async_set_time_zone("Europe/Paris")
+    tuesday_noon.move_to(utc)
+    house(hass)
+    hass.states.async_set(PRESENCE, "off")
+    calendar(hass, [], (TIMED,))
+    entry = await setup_entry(hass, {**PLANNED, CONF_TRIP_CALENDAR: COMMUN})
+    await run(hass, tuesday_noon, 1)
+    assert hass.data[DOMAIN][entry.entry_id].planner.away is away
+
+
+async def timed_stay(hass, freezer, utc: str, **extra):
+    await hass.config.async_set_time_zone("Europe/Paris")
+    freezer.move_to(utc)
+    house(hass)
+    hass.states.async_set(PRESENCE, "off")
+    calendar(hass, [], (TIMED,))
+    entry = await setup_entry(hass, {**PLANNED, CONF_TRIP_CALENDAR: COMMUN, **extra})
+    await run(hass, freezer, 1)
+    return hass.data[DOMAIN][entry.entry_id]
+
+
+async def test_the_departure_hour_holds_for_the_water_too(hass, tuesday_noon):
+    coordinator = await timed_stay(hass, tuesday_noon, "2026-12-08 11:30:00+00:00")
+    assert coordinator.router.vacation is False
+
+
+async def test_the_return_day_serves_the_tank_before_the_battery(hass, tuesday_noon):
+    coordinator = await timed_stay(hass, tuesday_noon, "2026-12-15 11:00:00+00:00")
+    assert (coordinator.router.return_at.isoformat(), coordinator.planner.away,
+            coordinator.battery.vacation) == ("2026-12-15T16:00:00+01:00", True, False)
+
+
+@pytest.mark.parametrize("tank, back, fills", [
+    ("40", "16:00", True), ("40", "12:00", False), ("40", "03:00", False),
+    ("unavailable", "16:00", False)])
+async def test_the_return_days_sun_must_come_before_we_are_back(
+        hass, tuesday_noon, tank, back, fills):
+    """Sun on the 15th only, 10:00 to 16:00."""
+    coordinator = await timed_stay(hass, tuesday_noon, "2026-12-15 00:00:00+00:00",
+                                   water_tank_middle_entity="sensor.milieu")
+    hass.states.async_set("sensor.milieu", tank)
+    router, day = coordinator.router, dt_util.now().replace(hour=0, minute=0, second=0,
+                                                            microsecond=0)
+    router.return_at = datetime.combine(day, time.fromisoformat(back), tzinfo=day.tzinfo)
+    router.sky = Sky(curve={day.replace(hour=h): 3000.0 for h in range(10, 16)},
+                     house_w=tuple([300.0] * 24))
+    assert router._return_sun_fills(router.water_thresholds()) is fills
+
+
+async def test_the_return_day_heats_at_the_first_sun(hass, tuesday_noon):
+    battery_ok(hass)
+    coordinator = await timed_stay(hass, tuesday_noon, "2026-12-15 11:00:00+00:00", **BATTERY)
+    coordinator.battery.driving = True
+    heat = coordinator.battery.observe(dt_util.utcnow()).day_heat
+    assert heat is not None and heat.asap
+
+
+async def test_far_away_the_calendar_still_says_when_we_are_back(hass, tuesday_noon):
+    """Beyond 100 km the stay had no end: the return was not preheated."""
+    tuesday_noon.move_to("2026-12-15 08:00:00+00:00")
+    for person in (Q, C):
+        place(hass, person, "not_home", **FAR_AWAY)
+    coordinator = await timed_stay(hass, tuesday_noon, "2026-12-15 08:00:00+00:00",
+                                   **{CONF_PEOPLE: [Q, C]})
+    planner = coordinator.planner
+    warm = [step for step in planner.plans[SALON].steps if (step.want.target_c or 0) >= 19]
+    assert planner.far and warm
+
+
+async def test_the_hours_survive_a_reload(hass, tuesday_noon):
+    await hass.config.async_set_time_zone("Europe/Paris")
+    house(hass)
+    calendar(hass, [], (TIMED,))
+    entry = await setup_entry(hass, {**PLANNED, CONF_TRIP_CALENDAR: COMMUN})
+    await run(hass, tuesday_noon, 1)
+    trip = hass.data[DOMAIN][entry.entry_id].planner.trip
+    hass.services.async_remove("calendar", "get_events")
+    assert await hass.config_entries.async_reload(entry.entry_id)
+    await hass.async_block_till_done()
+    assert hass.data[DOMAIN][entry.entry_id].planner.trip == trip
+    state = hass.states.get(entity_id(hass, entry, "climat_vacances"))
+    assert (state.attributes["du"], state.attributes["retour"]) == (
+        "2026-12-08 13:00", "2026-12-15 16:00")
 
 
 async def test_an_unreadable_calendar_keeps_the_trip(hass, tuesday_noon):
@@ -386,6 +484,7 @@ async def test_everyone_far_puts_the_house_on_holiday(hass, tuesday_noon):
 
 
 async def test_one_of_us_at_the_shops_is_near(hass, tuesday_noon):
+    tuesday_noon.move_to("2026-12-08 08:00:00+00:00")  # 09:00, before Chloé's work
     hass.states.async_set("zone.carrefour", "0", {"friendly_name": "Carrefour",
                                                   "icon": "mdi:cart"})
     planner = await located(hass, tuesday_noon, {Q: ("not_home", FAR_AWAY),
