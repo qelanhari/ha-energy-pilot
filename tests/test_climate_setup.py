@@ -1,6 +1,6 @@
 """Wiring of the clim planner: it reads, plans and shows — and writes nothing."""
 
-from datetime import datetime, time
+from datetime import datetime, time, timedelta
 
 import pytest
 
@@ -8,8 +8,8 @@ pytest.importorskip("pytest_homeassistant")
 
 from homeassistant.util import dt as dt_util
 from homeassistant.core import ServiceCall, ServiceResponse, SupportsResponse
-from test_battery_setup import BATTERY, battery_ok
-from test_router_setup import run
+from test_battery_setup import BATTERY, NEXT, battery_ok
+from test_router_setup import ROUTER, TEMPO, mocked, run, sunny_noon
 from test_setup import DATA, entity_id, setup_entry
 
 from custom_components.appliance_watch.const import (
@@ -22,6 +22,7 @@ from custom_components.appliance_watch.const import (
     CONF_WOOSMAP_KEY,
     CONF_SALON_WINDOWS,
     CONF_PRESENCE,
+    CONF_TEMPO_NEXT,
     CONF_TRIP_CALENDAR,
     CONF_ZONE_BUREAU,
     CONF_ZONE_KIDS,
@@ -135,6 +136,66 @@ async def test_a_trip_in_the_calendar_puts_the_house_on_holiday(hass, tuesday_no
     state = hass.states.get(entity_id(hass, entry, "climat_vacances"))
     assert (state.state, state.attributes["retour"], coordinator.router.vacation,
             coordinator.battery.vacation) == ("on", "2026-12-15 18:00", True, True)
+
+
+async def _away_battery(hass, freezer, tomorrow: str, soc: str = "26"):
+    """23:00 in the middle of the stay, the battery's plan with it."""
+    await hass.config.async_set_time_zone("Europe/Paris")
+    sunny_noon(hass, export_w=-200)
+    house(hass)
+    hass.states.async_set(PRESENCE, "off")
+    hass.states.async_set("sun.sun", "below_horizon")
+    hass.states.async_set(TEMPO, "Bleu")
+    hass.states.async_set(NEXT, tomorrow)
+    battery_ok(hass, soc)
+    calendar(hass, [], (AWAY,))
+    await mocked(hass)
+    freezer.move_to("2026-12-08 22:00:00+00:00")
+    entry = await setup_entry(hass, {**ROUTER, **BATTERY, **PLANNED, CONF_TEMPO_NEXT: NEXT,
+                                     CONF_TRIP_CALENDAR: COMMUN})
+    battery = hass.data[DOMAIN][entry.entry_id].battery
+    curve = {dt_util.as_local(dt_util.utcnow()).replace(minute=0) + timedelta(hours=h): 0.0
+             for h in range(48)}
+    battery.router.memory.sky.house_w = [600.0] * 24
+    for h in (23, 0, 1, 2, 3, 4, 5):
+        battery.router.memory.sky.house_w[h] = 180.0
+    battery.router.sky = battery.router.memory.sky.sky(curve)
+    return battery
+
+
+@pytest.mark.parametrize("tomorrow, mode, target", [
+    ("Rouge", "grid_charge", 50.0), ("Bleu", "hold", 35.0)])
+async def test_away_the_battery_night_is_the_empty_house_s(hass, tuesday_noon,
+                                                         tomorrow, mode, target):
+    battery = await _away_battery(hass, tuesday_noon, tomorrow)
+    battery.warmed_hours = frozenset()
+    battery._plan(dt_util.now())
+    assert battery.vacation_night is True
+    assert (battery.order.mode, battery.order.soc_pct) == (mode, target)
+
+
+async def test_away_no_order_before_the_clim_is_planned(hass, tuesday_noon):
+    battery = await _away_battery(hass, tuesday_noon, "Rouge")
+    battery.order, battery.warmed_hours = None, None
+    battery._plan(dt_util.now())
+    assert battery.order is None
+
+
+async def test_the_clim_plan_gives_the_battery_its_warmed_hours(hass, tuesday_noon):
+    battery = await _away_battery(hass, tuesday_noon, "Bleu")
+    stale = dt_util.now().replace(minute=0, second=0, microsecond=0) + timedelta(days=9)
+    battery.warmed_hours = frozenset({stale})
+    await run(hass, tuesday_noon, 1)
+    assert stale not in battery.warmed_hours
+
+
+async def test_away_the_idle_clim_survives_a_reload(hass, tuesday_noon):
+    battery = await _away_battery(hass, tuesday_noon, "Bleu")
+    battery.clim_idle_w = 150.0
+    entry = battery.entry
+    assert await hass.config_entries.async_reload(entry.entry_id)
+    await hass.async_block_till_done()
+    assert hass.data[DOMAIN][entry.entry_id].battery.clim_idle_w == pytest.approx(150.0, abs=2)
 
 
 async def test_chloes_days_off_are_not_a_trip(hass, tuesday_noon):

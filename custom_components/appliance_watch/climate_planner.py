@@ -78,6 +78,7 @@ from .logic.climate_plan import (
 )
 from .logic.occupancy import HouseInputs, HouseSettings, Occupancy, Span, cleaning_morning
 from .logic.tempo import is_rouge
+from .logic.vacant import warmed_hours
 from .logic.vacation import Trip, current_or_next, trip_of
 from .logic.whereabouts import FAR, NEAR, Whereabouts, kind_while, place_kind
 from .logic.places import Activity, Places, Poi, activity_at, back_from, poi_kind, zone_of
@@ -300,6 +301,7 @@ class ClimatePlanner:
         energy = replace(energy, trip_warm=self.trip_warm)
         self.plans = plan_house(local, self.occupancy, self._rooms(), energy,
                                 previous=self.plans)
+        self.battery.warmed_hours = warmed_hours(self.plans.values(), self.settings.trip_c)
 
     def _rooms(self) -> dict[str, Room]:
         rooms = {}

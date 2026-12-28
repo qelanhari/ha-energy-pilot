@@ -49,12 +49,18 @@ class ClimProfile:
     watts: Mapping[str, tuple[float, ...]]
     floor_at: datetime | None = None   # the hour the floor applies to
     floor_w: float = 0.0
+    # Away (`logic.vacant`): the hours that follow the routine; the others
+    # draw ``idle_w``. None: every hour does.
+    only: frozenset[datetime] | None = None
+    idle_w: float = 0.0
 
     @classmethod
     def flat(cls, watts: float) -> ClimProfile:
         return cls({kind: (watts,) * 24 for kind in DAY_TYPES})
 
     def w(self, at: datetime) -> float:
+        if self.only is not None and hour_start(at) not in self.only:
+            return self.idle_w
         watts = self.watts[day_type(at)][at.hour]
         if self.floor_at is not None and hour_start(at) == self.floor_at:
             return max(watts, self.floor_w)

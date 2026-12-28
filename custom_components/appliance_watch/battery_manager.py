@@ -118,10 +118,11 @@ from .logic.climate_model import (
     smooth,
 )
 from .logic.day_heat import DayHeat, SunSteadiness
-from .logic.energy_plan import AUTO, CHARGE_MODES, HOLD, SLOT_MODES, BatteryOrder, PlanInputs, plan
+from .logic.energy_plan import CHARGE_MODES, HOLD, SLOT_MODES, BatteryOrder, PlanInputs, plan
 from .logic.history_replay import Replayed
 from .logic.night_need import NightNeed, night_need
 from .logic.tempo import is_rouge
+from .logic.vacant import feed_idle, vacant_clim, vacant_sky
 from .logic.zone_thermal import (ZoneReading, ZoneThermal, reading_of, thermal_as_dict,
                                  thermal_from_dict)
 from .readings import Reader, Readings
@@ -153,6 +154,7 @@ class BatteryManager:
         self.healthy = False
         self.clim_night_w: float | None = None
         self.clim_recent_w: float | None = None  # the clim's draw, smoothed
+        self.clim_idle_w = 0.0  # away, no room warmed; persisted
         self.clim_profile: ClimProfile | None = None
         self.zones: dict[str, ZoneThermal] = {}
         self.need: NightNeed | None = None
@@ -162,9 +164,12 @@ class BatteryManager:
         # Away on holiday (set by the clim planner): the battery is served
         # before the heater, which runs on what it cannot take.
         self.vacation = False
-        # Away until the eve of the return: no grid charge, no hold — the
-        # empty house buys nothing but its frost guard.
+        # Away until the eve of the return: the night is planned on the empty
+        # house (`logic.vacant`), and no balancing is finished on the grid.
         self.vacation_night = False
+        # The hours the clim plan warms a room (set by the clim planner after
+        # each plan); None until it has planned once.
+        self.warmed_hours: frozenset[datetime] | None = None
         self.sun = SunWatch()
         self._started = dt_util.now()
         self.steadiness = SunSteadiness()
@@ -248,6 +253,10 @@ class BatteryManager:
 
     async def async_load(self) -> None:
         data = await self._store.async_load() or {}
+        try:
+            self.clim_idle_w = max(0.0, float(data.get("clim_vide_w") or 0.0))
+        except (TypeError, ValueError):
+            self.clim_idle_w = 0.0
         self.memory = memory_from_dict(data.get("batterie"))
         self.clim = model_from_dict(data.get("clim"))
         self.zones = {entity_id: thermal_from_dict(zone)
@@ -256,7 +265,8 @@ class BatteryManager:
         self._budget = WriteBudget.from_dict(data.get("ecritures_gx"))
 
     def _as_dict(self) -> dict[str, Any]:
-        return {"batterie": memory_as_dict(self.memory), "clim": model_as_dict(self.clim),
+        return {"batterie": memory_as_dict(self.memory), "clim_vide_w": self.clim_idle_w,
+                "clim": model_as_dict(self.clim),
                 "zones": {entity_id: thermal_as_dict(zone)
                           for entity_id, zone in self.zones.items()
                           if entity_id in self.zone_ids},
@@ -393,6 +403,9 @@ class BatteryManager:
             watts = self._read.watts(CONF_CLIM_POWER)
             self.clim.feed(local, outdoor, watts, mode, elapsed)
             self.clim_recent_w = smooth(self.clim_recent_w, watts, elapsed, RECENT_TAU_S)
+            self.clim_idle_w = feed_idle(self.clim_idle_w, local, watts, elapsed,
+                                         away=self.vacation_night,
+                                         warmed=self.warmed_hours or frozenset())
             self.clim_night_w = self.clim.expected_w(outdoor, mode, night=True)
         pv = self._pv_w()
         for entity_id in self.zone_ids:
@@ -419,6 +432,15 @@ class BatteryManager:
     def _plan(self, local: datetime) -> None:
         sky = self.router.sky
         draw = self._clim_draw(local)
+        if self.vacation_night:
+            # After a start, neither the clim's plan nor the forecast is there
+            # yet: no order, an armed slot stays (a charge raised to the
+            # ceiling meanwhile would not come down).
+            if self.warmed_hours is None or (
+                    (sky is None or draw is None) and local - self._started < STARTUP_GRACE):
+                return
+            sky = vacant_sky(sky)
+            draw = vacant_clim(draw, self.warmed_hours, self.clim_idle_w)
         self.clim_profile = draw if isinstance(draw, ClimProfile) else None
         mode = mode_of(self._read.text(CONF_CLIM_MODE))
         known = self.clim_night_w is not None or self.clim.knows_night(local, mode)
@@ -426,14 +448,13 @@ class BatteryManager:
         self.need = night_need(local, sky, night) if sky else None
         if not self.has_battery:
             return
-        if self.vacation_night:
-            self._publish(BatteryOrder(AUTO, "vacances : ni charge réseau ni tenue"))
-            return
         order = plan(PlanInputs(
             now=local, soc_pct=self.soc_pct, healthy=self.healthy,
             today=self.router.tempo_today(), tomorrow=self.router.tempo_tomorrow(),
             clim_day_w=draw, sky=sky,
-            balance_due=self.balance_due,
+            balance_due=self.balance_due and not self.vacation_night,
+            away=self.vacation_night,
+            export_w=max(0.0, -self.setpoint_config().strict_w),
         ), self.base_spec(), self.memory.eff)
         self._publish(order)
 

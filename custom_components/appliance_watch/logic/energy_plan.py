@@ -61,6 +61,8 @@ class PlanInputs:
     clim_day_w: ClimDraw | None       # the clim's expected draw, hour by hour
     sky: Sky | None                  # None: no forecast, the ceiling is aimed at
     balance_due: bool = False         # no full charge for too long
+    away: bool = False                # empty house: Rouge's eve to the need only
+    export_w: float = 0.0             # what the strict setpoint gives the grid at Rouge's peak
 
 
 @dataclass(frozen=True)
@@ -193,11 +195,22 @@ def _hold(i: PlanInputs, soc: float, spec: BatterySpec, eff: Efficiency,
                         target, round(kwh * keep, 2))
 
 
+def _away_margin_kwh(i: PlanInputs, spec: BatterySpec, eff: Efficiency) -> float:
+    """Before a Rouge day, on top of the empty house's need: what the strict
+    setpoint exports over the peak, and one step. A kWh too many costs its
+    round trip off-peak (0.04 €), a kWh short 0.71 €."""
+    if not (i.away and is_rouge(i.tomorrow)):
+        return 0.0
+    peak_h = PEAK_END.hour - PEAK_START.hour
+    return i.export_w * peak_h / 1000 + SOC_STEP / 100 * spec.capacity_kwh * eff.discharge
+
+
 def _grid_charge(i: PlanInputs, soc: float, spec: BatterySpec, eff: Efficiency,
                  gain: float) -> BatteryOrder:
     tomorrow = (i.now - timedelta(hours=6)).date() + timedelta(days=1)
-    if is_rouge(i.tomorrow):
+    if is_rouge(i.tomorrow) and not i.away:
         # The owner's rule: always full before Rouge, whatever the forecast.
+        # Away, the need (28 Dec 2026): an empty house does not spend 100 %.
         target = target_soc(spec.capacity_kwh, spec, eff)
         why = "toujours pleine avant un Rouge"
     elif i.sky is None:
@@ -208,8 +221,17 @@ def _grid_charge(i: PlanInputs, soc: float, spec: BatterySpec, eff: Efficiency,
         why = "clim non apprise : plafond"
     else:
         need = peak_need_kwh(i.sky, tomorrow, i.clim_day_w)
+        if need > 0:
+            need += _away_margin_kwh(i, spec, eff)
         target = target_soc(need, spec, eff)
         why = f"{need:.1f} kWh en heures pleines au-delà du soleil"
+    if target <= soc and i.away and target > spec.floor_pct:
+        # More than asked: all of it is kept, the peak pays four times tonight.
+        target = min(math.ceil(soc / SOC_STEP) * SOC_STEP, FULL_PCT)
+        kept = (soc - spec.floor_pct) / 100 * spec.capacity_kwh * eff.discharge
+        keep = keep_gain_per_kwh(i.today, i.tomorrow) or 0.0
+        return BatteryOrder(HOLD, f"veille de {normalise(i.tomorrow)} : tenue à {target:.0f} % ({why})",
+                            target, round(kept * keep, 2))
     if target <= soc:
         return BatteryOrder(AUTO, f"déjà assez chargée pour demain ({why})", target)
     kwh = (target - soc) / 100 * spec.capacity_kwh / eff.charge

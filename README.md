@@ -527,7 +527,7 @@ the **GX's clock**: check its time zone. Three orders use it, never mixed:
   `round trip × HP(tomorrow) − HC(tonight)`: +0.47 €/kWh before a Rouge day,
   +0.03 before a Blanc, nothing before a Bleu. The bar is 0.10 €/kWh. Before
   a Rouge day the target is always 100 % (owner's rule, 6 Dec 2026), whatever
-  the forecast; otherwise it is what tomorrow's peak hours (06:00-22:00) will
+  the forecast — except away on holiday (≥ 0.37.0); otherwise it is what tomorrow's peak hours (06:00-22:00) will
   ask beyond the sun — the ceiling while the clim is not learned or the
   forecast is missing.
 * `balance_charge` — **a full charge when the cells ask for it.** Not on a
@@ -746,8 +746,10 @@ would fight over the same zones.
   day at 18:00. An event with hours (≥ 0.36.0, over a night at least) gives
   the departure and the return instead: warm at that hour. **Acting now**, unlike the clim: until 22:00 the eve of the
   last day the water heater (in `auto`) runs on the sun's surplus alone, the
-  battery is served before it, and its night plan neither charges from the
-  grid nor holds. **Hot water for the return** (≥ 0.35.0): the night before the
+  battery is served before it, and its night is planned on the **empty house**
+  (`logic/vacant.py`, ≥ 0.37.0): its sleeping draw, the clim only where a room is
+  warmed. It holds as usual, charges before a Rouge day only what that day
+  lacks plus a margin (the 50 W exported, one 5 % step; not 100 %), and finishes no balancing on the grid. **Hot water for the return** (≥ 0.35.0): the night before the
   last day fills the tank below 42 °C at 22:30, 48 °C at 01:00 / 03:30, unless that day's sun
   alone fills it by 17:00 (or the return, if earlier); the heater then starts at the first window the sun
   carries, before the battery. The last stay read is kept (store) while the calendar
