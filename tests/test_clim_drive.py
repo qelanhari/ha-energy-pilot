@@ -112,6 +112,45 @@ def test_an_open_window_is_never_heated() -> None:
     assert decide(ZoneMemory(), view(Setting(OFF), 22, window_open=True), T0)[1] == "fenêtre ouverte"
 
 
+def test_airing_turns_a_heating_zone_off_whatever_the_gap() -> None:
+    """29 Dec: the bedroom preheated at 8:30, its window opened at 8:42."""
+    memory = ZoneMemory()
+    write(memory, view(Setting(OFF), 18), T0)
+    aired = view(Setting(AUTO, 18), 18, window_open=True, cut=True)
+    assert write(memory, aired, T0 + timedelta(minutes=12)) == Setting(OFF)
+
+
+def test_an_open_window_alone_does_not_cut() -> None:
+    assert write(ZoneMemory(), view(Setting(AUTO, 18), 18, window_open=True), T0) is None
+
+
+def test_airing_waits_for_a_write_to_settle() -> None:
+    memory = ZoneMemory()
+    write(memory, view(Setting(OFF), 18), T0)
+    aired = view(Setting(AUTO, 18), 18, window_open=True, cut=True)
+    assert write(memory, aired, T0 + timedelta(minutes=2)) is None
+
+
+def test_the_cut_is_no_override_and_the_zone_comes_back() -> None:
+    memory = ZoneMemory()
+    write(memory, view(Setting(AUTO, 18), 18, window_open=True, cut=True), T0)
+    closed = view(Setting(OFF), 18)
+    assert decide(memory, closed, T0 + timedelta(minutes=20))[1] == "marche/arrêt trop récent"
+    assert write(memory, closed, T0 + timedelta(minutes=30)) == Setting(AUTO, 18)
+
+
+def test_a_zone_already_off_is_not_written_while_aired() -> None:
+    assert write(ZoneMemory(), view(Setting(OFF), 18, window_open=True, cut=True), T0) is None
+
+
+def test_a_zone_off_is_not_turned_on_before_its_windows_are_read() -> None:
+    assert write(ZoneMemory(), view(Setting(OFF), 18, blind=True), T0) is None
+
+
+def test_a_zone_on_is_still_adjusted_before_its_windows_are_read() -> None:
+    assert write(ZoneMemory(), view(Setting(AUTO, 22), 18, blind=True), T0) == Setting(AUTO, 18)
+
+
 def test_the_window_automation_cutting_the_zone_is_no_override() -> None:
     memory = ZoneMemory()
     decide(memory, view(Setting(AUTO, 22), 22), T0)

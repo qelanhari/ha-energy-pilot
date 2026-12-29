@@ -13,7 +13,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Any
 
 from homeassistant.config_entries import ConfigEntry
@@ -28,12 +28,16 @@ from homeassistant.util import dt as dt_util
 from .climate_planner import ClimatePlanner
 from .const import CONF_CLIM_MODE, CONF_SALON_WINDOWS, CONF_ZONE_SALON, DOMAIN, STORAGE_VERSION, entry_value
 from .logic.clim_drive import AUTO, OFF, Setting, ZoneMemory, ZoneView, decide, retake, wrote
+from .logic.occupancy import cleaning_airing
 
 _LOGGER = logging.getLogger(__name__)
 
 WINDOW_CLASSES = frozenset({"window", "door", "opening"})
 HEAT = "heat"
 RELEASED = "hors pilotage"
+WINDOWS_LOAD = timedelta(minutes=1)  # after a start, a sensor may not even exist
+WINDOWS_GRACE = timedelta(minutes=10)  # past it, a dead battery must not cost the heating
+WINDOW_HELD = timedelta(minutes=2)  # a door walked through is not a room aired
 
 
 class ClimateDriver:
@@ -50,6 +54,7 @@ class ClimateDriver:
         self.memory: dict[str, ZoneMemory] = {}
         self.status: dict[str, str] = {}
         self._was_empty: bool | None = None
+        self._started = dt_util.utcnow()
 
     async def async_load(self) -> None:
         data = await self._store.async_load() or {}
@@ -106,6 +111,7 @@ class ClimateDriver:
             return
         occ = self.planner.occupancy
         empty = occ is not None and occ.inputs.home is False
+        airing = cleaning_airing(dt_util.as_local(now), self.planner.settings)
         emptied, self._was_empty = empty and self._was_empty is False, empty
         overrides = {zone: m.override_until for zone, m in self.memory.items()}
         writes = []
@@ -115,7 +121,9 @@ class ClimateDriver:
                 continue
             memory = self.memory.setdefault(zone, ZoneMemory())
             view = self._view(zone, plan.now.target_c,
-                              plan.next.start if plan.next else None)
+                              plan.next.start if plan.next else None,
+                              cut=airing and self._window_open(zone, now - WINDOW_HELD),
+                              blind=self._blind(zone, now))
             setting, why = decide(memory, view, now, house_emptied=emptied)
             self.status[zone] = why
             if setting is not None:
@@ -126,10 +134,11 @@ class ClimateDriver:
         if writes or overrides != {zone: m.override_until for zone, m in self.memory.items()}:
             await self._store.async_save(self._as_dict())
 
-    def _view(self, zone: str, wanted: float | None, next_change: datetime | None) -> ZoneView:
+    def _view(self, zone: str, wanted: float | None, next_change: datetime | None,
+              *, cut: bool = False, blind: bool = False) -> ZoneView:
         state = self.hass.states.get(zone)
         return ZoneView(zone, shown=_shown(state), wanted=wanted, next_change=next_change,
-                        window_open=self._window_open(zone),
+                        window_open=self._window_open(zone), cut=cut, blind=blind,
                         min_c=_float(state.attributes.get("min_temp"), 16.0) if state else 16.0,
                         max_c=_float(state.attributes.get("max_temp"), 30.0) if state else 30.0)
 
@@ -158,9 +167,20 @@ class ClimateDriver:
             return area.name
         return zone.split(".", 1)[-1].removeprefix("zone_control_").replace("_", " ")
 
-    def _window_open(self, zone: str) -> bool:
+    def _window_open(self, zone: str, since: datetime | None = None) -> bool:
+        """One of the room's openings is open (already at ``since``)."""
         return any(state is not None and state.state == "on"
+                   and (since is None or state.last_changed <= since)
                    for state in (self.hass.states.get(w) for w in self.windows(zone)))
+
+    def _blind(self, zone: str, now: datetime) -> bool:
+        """Just started, and the room's openings may not be read yet."""
+        since = now - self._started
+        if since < WINDOWS_LOAD:
+            return True
+        return since < WINDOWS_GRACE and any(
+            state is None or state.state in ("unknown", "unavailable")
+            for state in (self.hass.states.get(w) for w in self.windows(zone)))
 
     def windows(self, zone: str) -> list[str]:
         """The room's openings (by area), plus the salon's extra ones."""

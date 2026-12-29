@@ -445,6 +445,67 @@ async def test_an_open_window_keeps_the_salon_untouched(hass, tuesday_noon):
     assert [c for c in written if c.data["entity_id"] == SALON] == []
 
 
+async def restarted(hass, freezer, window: str | None, minutes: int) -> list[ServiceCall]:
+    """The entry reloads, the salon off and its window reading ``window``."""
+    entry, written = await driven(hass, freezer)
+    hass.states.async_set(SALON, "off", {"temperature": 22, "current_temperature": 18})
+    if window is None:
+        hass.states.async_remove(WINDOW)
+    else:
+        hass.states.async_set(WINDOW, window)
+    written.clear()
+    assert await hass.config_entries.async_reload(entry.entry_id)
+    await run(hass, freezer, minutes)
+    return [c for c in written if c.data["entity_id"] == SALON]
+
+
+@pytest.mark.parametrize("window", ["unavailable", None])
+async def test_a_restart_heats_nothing_before_the_windows_are_read(hass, tuesday_noon, window):
+    assert await restarted(hass, tuesday_noon, window, 5) == []
+
+
+async def test_a_dead_window_sensor_does_not_cost_the_heating(hass, tuesday_noon):
+    assert await restarted(hass, tuesday_noon, "unavailable", 12)
+
+
+async def test_a_restart_with_the_windows_shut_heats(hass, tuesday_noon):
+    assert await restarted(hass, tuesday_noon, "off", 3)
+
+
+def cuts(written) -> list[ServiceCall]:
+    return [c for c in written if c.data["entity_id"] == SALON
+            and c.data.get("hvac_mode") == "off"]
+
+
+async def aired(hass, freezer, start: str, *, open_min: int):
+    """The salon heats at ``start``, then its window opens for ``open_min``."""
+    freezer.move_to(start)
+    _, written = await driven(hass, freezer)
+    await run(hass, freezer, 6)  # the first write settles
+    hass.states.async_set(WINDOW, "on")
+    await run(hass, freezer, open_min)
+    hass.states.async_set(WINDOW, "off")
+    return written
+
+
+async def test_airing_on_the_cleaners_morning_cuts_the_salon(hass, freezer):
+    assert cuts(await aired(hass, freezer, "2026-12-08 09:00:00+00:00", open_min=8))
+
+
+async def test_airing_before_she_is_due_cuts_too(hass, freezer):
+    """29 Dec: windows opened at 8:42, she is due at 9:00."""
+    assert cuts(await aired(hass, freezer, "2026-12-08 07:30:00+00:00", open_min=8))
+
+
+async def test_a_door_walked_through_cuts_nothing(hass, freezer):
+    assert not cuts(await aired(hass, freezer, "2026-12-08 09:00:00+00:00", open_min=1))
+
+
+@pytest.mark.parametrize("start", ["2026-12-08 13:00:00+00:00", "2026-12-09 09:00:00+00:00"])
+async def test_airing_outside_her_morning_cuts_nothing(hass, freezer, start):
+    assert not cuts(await aired(hass, freezer, start, open_min=8))
+
+
 async def test_driving_survives_a_reload(hass, tuesday_noon):
     entry, _ = await driven(hass, tuesday_noon)
     assert await hass.config_entries.async_reload(entry.entry_id)

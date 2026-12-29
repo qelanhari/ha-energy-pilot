@@ -686,7 +686,12 @@ heating (cooling is not planned). Left alone:
   « Reprendre l'auto » ends every override now. A value back to what it was
   before our write is a write that failed: retried, not an override;
 - **an open window** in its area (and the salon's extra ones): never turned
-  on nor written; the window automations cutting it is no override;
+  on nor written; the window automations cutting it is no override. On the
+  cleaner's day, until she leaves, a zone already heating is **turned off**
+  once a window of its room has been open for 2 min (0.38); it comes back
+  after it closes, 30 min after the cut at the earliest;
+- **a room off just after a start**: not turned on until its windows are read,
+  10 min at most (0.38);
 - 5 min after a write (Overkiz echo), on/off once per 30 min, 6 writes per
   zone per hour.
 

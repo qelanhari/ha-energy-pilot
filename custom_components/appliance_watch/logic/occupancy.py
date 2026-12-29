@@ -137,6 +137,12 @@ class HouseInputs:
     guest: bool = False  # someone sleeps in the bureau
 
 
+def cleaning_airing(at: datetime, settings: HouseSettings) -> bool:
+    """Her day until she leaves: preheat included, she may come early."""
+    return (at.isoweekday() == int(settings.cleaning_day)
+            and at.time() < settings.cleaning_end)
+
+
 def cleaning_morning(at: datetime, settings: HouseSettings) -> bool:
     """Her day, before she comes: the night that readies the tank."""
     return (at.isoweekday() == int(settings.cleaning_day)

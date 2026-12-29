@@ -10,7 +10,12 @@ shows; a difference is written, unless:
   transition after it, four hours at most, or until everyone leaves (a
   zone turned on from afar while away is kept);
 * **a window is open** in its room: never turned on, nor written to, until it
-  closes (the window automations cut it — that is no override);
+  closes (the window automations cut it — that is no override). On the
+  cleaner's morning, a zone already on is turned off (``cut``): she airs the
+  rooms the preheat has just started, and those automations only watch
+  outdoor air warmer than the room;
+* **its windows are not read yet** (``blind``), just after a start: not turned
+  on. On 29 Dec a restart heated two aired rooms, 3 s before their sensors;
 * **a write is still on its way**: Overkiz answers in seconds to minutes;
   nothing is decided on a zone written less than ``SETTLE`` ago;
 * **the zone was written too often**: at most ``WRITES_PER_HOUR`` per hour,
@@ -73,6 +78,8 @@ class ZoneView:
     wanted: float | None  # the plan's setpoint now; None: off
     next_change: datetime | None  # the plan's next transition
     window_open: bool = False
+    cut: bool = False  # open long enough, on the cleaner's morning: turn it off
+    blind: bool = False  # just started, its windows not read yet
     min_c: float = 16.0
     max_c: float = 30.0
 
@@ -121,7 +128,9 @@ def decide(memory: ZoneMemory, view: ZoneView, now: datetime, *,
         return None, "zone illisible"
     want = wanted_setting(view)
     if view.window_open and want.mode == AUTO:
-        return None, "fenêtre ouverte"
+        return _airing(memory, view, now)
+    if view.blind and view.shown.mode == OFF and want.mode == AUTO:
+        return None, "fenêtres pas encore lues"
     if want.same(view.shown):
         return None, "à jour"
     if memory.written_at is not None and now - memory.written_at < SETTLE:
@@ -132,6 +141,16 @@ def decide(memory: ZoneMemory, view: ZoneView, now: datetime, *,
     if not _budget(memory, now):
         return None, "trop d'écritures cette heure"
     return want, "écrit"
+
+
+def _airing(memory: ZoneMemory, view: ZoneView, now: datetime) -> tuple[Setting | None, str]:
+    """An open window: never on, and off at once when ``cut`` — the on/off gap
+    would keep heating the garden; it still spaces the restart."""
+    settling = memory.written_at is not None and now - memory.written_at < SETTLE
+    if (not view.cut or view.shown is None or view.shown.mode == OFF
+            or settling or not _budget(memory, now)):
+        return None, "fenêtre ouverte"
+    return Setting(OFF), "coupé, fenêtre ouverte"
 
 
 def wrote(memory: ZoneMemory, view: ZoneView, setting: Setting, now: datetime) -> None:
