@@ -26,6 +26,9 @@ from .solar_curve import SkyMemory, memory_as_dict, memory_from_dict
 # Grid EMA time constant, in seconds. `pool_pump` used alpha 0.2 per 30 s,
 # i.e. tau = −30/ln(0.8) ≈ 134 s; the replay settled on the same 2.2 min.
 GRID_TAU_S: float = 132.0
+# The meter without the battery is only believed once fed this long without a
+# gap: until then it is one reading, and one reading starts nothing.
+BARE_WARM_UP_S: float = 2 * GRID_TAU_S
 # Changes of the contactor faster than this are refused (dhwp_smart default).
 CONTACTOR_DWELL_S: float = 60.0
 # Speed changes of the pump faster than this are refused (pool_pump default).
@@ -243,6 +246,12 @@ class RouterMemory:
     # The panels, smoothed like the grid. Not persisted: minutes old at most.
     pv_smooth_w: float | None = None
     pv_at: datetime | None = None
+    # The meter without the battery, whoever comes first, smoothed like the
+    # grid: what the pump is judged on while a holiday serves the battery
+    # first. `bare_since`: fed without a gap from then on.
+    bare_smooth_w: float | None = None
+    bare_at: datetime | None = None
+    bare_since: datetime | None = None
 
     def feed_pv(self, now: datetime, pv_w: float | None) -> None:
         """A missing reading forgets the level rather than holding a stale one."""
@@ -259,10 +268,37 @@ class RouterMemory:
         self.grid_at = now
         return self.grid_smooth_w
 
-    def book_pump_step(self, before: int, after: int) -> None:
-        """Feed-forward: the meter lags the pump's own step by a minute."""
-        if self.grid_smooth_w is not None:
-            self.grid_smooth_w += pool_load.PUMP_W[after] - pool_load.PUMP_W[before]
+    def feed_bare(self, now: datetime, bare_w: float | None) -> None:
+        """Unread, the level is kept — and not offered (see :meth:`bare_w`).
+        After a gap the stored grid would not outlive, it starts over."""
+        if bare_w is None:
+            return
+        elapsed = (now - self.bare_at).total_seconds() if self.bare_at else 0.0
+        if self.bare_smooth_w is None or elapsed > GRID_KEPT.total_seconds():
+            self.bare_smooth_w, self.bare_since = None, now
+        self.bare_smooth_w = smooth(self.bare_smooth_w, bare_w, elapsed)
+        self.bare_at = now
+
+    def bare_w(self, now: datetime) -> float | None:
+        """The smoothed bare meter; None unless read this tick and warmed up."""
+        if self.bare_at != now or self.bare_since is None:
+            return None
+        if (now - self.bare_since).total_seconds() < BARE_WARM_UP_S:
+            return None
+        return self.bare_smooth_w
+
+    def book_pump_step(self, before: int, after: int, *, hidden: bool = False) -> None:
+        """Feed-forward: the meter lags the pump's own step by a minute.
+
+        ``hidden``: the step comes off the battery's charge, which the grid
+        the battery is first on never shows — booked there, it would hand
+        the heater 680 W of surplus when the pump stops.
+        """
+        step = pool_load.PUMP_W[after] - pool_load.PUMP_W[before]
+        if self.grid_smooth_w is not None and not hidden:
+            self.grid_smooth_w += step
+        if self.bare_smooth_w is not None:
+            self.bare_smooth_w += step
 
 
 # ------------------------------------------------------------- persistence
@@ -335,6 +371,9 @@ def as_dict(memory: RouterMemory) -> dict[str, Any]:
         "piloting": memory.piloting,
         "grid_smooth_w": memory.grid_smooth_w,
         "seen_at": _iso(memory.grid_at),
+        # Only as fresh as the grid it is stored with.
+        "bare_smooth_w": memory.bare_smooth_w if memory.bare_at == memory.grid_at else None,
+        "bare_since": _iso(memory.bare_since),
         "water": {
             "mode": water.mode,
             "pattern": {"daily_kwh_ema": list(water.pattern.daily_kwh_ema),
@@ -375,7 +414,7 @@ def from_dict(data: dict[str, Any] | None, now: datetime | None = None) -> Route
     """Restore, tolerating anything missing: an empty store is a fresh start.
 
     Given ``now``, what describes the last minutes is dropped once stale: the
-    smoothed grid after ``GRID_KEPT`` (a −2.5 kW mean from before a long stop
+    smoothed grid, and the bare one, after ``GRID_KEPT`` (a −2.5 kW mean from before a long stop
     closed the contactor on an import), the night's decisions after
     ``NIGHT_KEPT``. Never restored: the start of an abundant-surplus streak.
     """
@@ -384,10 +423,15 @@ def from_dict(data: dict[str, Any] | None, now: datetime | None = None) -> Route
     cycle = water.get("cycle") or {}
     seen_at = _when(data.get("seen_at"))
     night = _fresh(seen_at, now, NIGHT_KEPT)
+    lately = _fresh(seen_at, now, GRID_KEPT)
+    bare = data.get("bare_smooth_w") if lately else None
     return RouterMemory(
         piloting=bool(data.get("piloting", False)),
-        grid_smooth_w=(data.get("grid_smooth_w") if _fresh(seen_at, now, GRID_KEPT)
-                       else None),
+        grid_smooth_w=data.get("grid_smooth_w") if lately else None,
+        # With its warm-up: a pump under way is judged again at once.
+        bare_smooth_w=bare,
+        bare_at=seen_at if bare is not None else None,
+        bare_since=_when(data.get("bare_since")) if bare is not None else None,
         # Restored, so that a save before the first reading keeps the stamp
         # (an Options reload at 03:00 with the meter still unread).
         grid_at=seen_at,
@@ -430,6 +474,7 @@ def from_dict(data: dict[str, Any] | None, now: datetime | None = None) -> Route
 
 
 __all__ = [
+    "BARE_WARM_UP_S",
     "CONTACTOR_DWELL_S",
     "PUMP_DWELL_S",
     "PoolMemory",

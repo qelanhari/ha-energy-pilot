@@ -230,6 +230,8 @@ the same grid meter and claimed the same surplus. One smoothed grid
    The reserve fades over a cycle's last ten minutes.
 2. **Water heater**: sees the real meter, plus what the pump borrowed above v1 — all of its draw in winter, when v1 runs on the sun alone.
    A contactor already closed stays closed: two hours are committed.
+   On holiday it comes after the battery, and a pump run off the battery's
+   charge lends it nothing (≥ 0.38.1).
 3. **Pool pump**: sees the meter plus the heater's claim. It stops in seconds,
    so it may use the sun while a machine waits or pauses between heats; while
    a machine still has to heat, or the heater starts, it steps down at once,
@@ -255,7 +257,8 @@ the same grid meter and claimed the same surplus. One smoothed grid
   all night, the coldest hour guarded against frost, no pump at bedtime.
   Of those, 30 minutes a day stir the water at v3 (v2 if the sun pays for
   no more): v1 alone let algae settle in the corners in November 2026. On
-  the sun when it can, otherwise at v3 at the start of the night top-up.
+  the sun when it can, otherwise at v2 at the start of the night top-up
+  (≥ 0.38.1; v3 before): v3 is for the sun.
   Speeds as metered on the pump's own Shelly (Nov-Dec 2026): v1 ≈ 200 W,
   v2 ≈ 680 W; v3 has not run since, still 1 100 W by hand. A step up must
   also show on the live meter, not only on the smoothed one, which trails a
@@ -270,6 +273,14 @@ the same grid meter and claimed the same surplus. One smoothed grid
   day, off a Rouge day, no machine still to heat, heater idle, and only if
   what is left covers the tank's due before 17:00 and the house until
   22:00. Otherwise the off-peak top-up above is the fallback, unchanged.
+  **On holiday** (≥ 0.38.1) the battery is served first, but the pump's day
+  is still judged as on any other: on the meter with the battery's charge
+  put back, smoothed apart from the heater's (measured: 1 250 W into
+  the battery, −45 W shown to the pump, the stir left to the night). On
+  the sun only — a discharge is a draw, the battery lends it nothing
+  (`attente_batterie`: « vacances — la batterie est gardée pour la
+  maison ») — and not on a day known Rouge. Need covered, the pump stops
+  and the battery takes the sun.
   The sensor shows `besoin_du_jour_min`, `filtration_du_jour_min`,
   `source` (solaire / batterie / heures creuses) and `attente_batterie`.
   Summer has no daily target (v1 is its round-the-clock baseline): left as
@@ -673,7 +684,10 @@ for it.
 per person (key in the `X-Api-Key` header); without a key or an answer, the
 pace between fixes (20–110 km/h). Released on turning back 2 km, 30 min past
 the arrival, or 2 h without news. The arrival is the return: preheat and the
-stay's end are timed on it.
+stay's end are timed on it. During a stay (« Vacances », the holiday mode
+forced on, or slept away) it counts only once 50 km closer than where we
+slept, half the way for a stay under 100 km (0.38.2): a drive around the place
+is not a return. A day out, or the next lodging, 50 km closer still is one.
 
 **Driving** (0.25, « Pilotage clim », off by default): each minute, a zone
 whose setpoint differs from the plan is written — setpoint then mode, every
@@ -751,7 +765,8 @@ would fight over the same zones.
   day at 18:00. An event with hours (≥ 0.36.0, over a night at least) gives
   the departure and the return instead: warm at that hour. **Acting now**, unlike the clim: until 22:00 the eve of the
   last day the water heater (in `auto`) runs on the sun's surplus alone, the
-  battery is served before it, and its night is planned on the **empty house**
+  battery is served before it — but after the pool pump's winter day, which
+  keeps its place in the sun (≥ 0.38.1, Rouge days excepted) — and its night is planned on the **empty house**
   (`logic/vacant.py`, ≥ 0.37.0): its sleeping draw, the clim only where a room is
   warmed. It holds as usual, charges before a Rouge day only what that day
   lacks plus a margin (the 50 W exported, one 5 % step; not 100 %), and finishes no balancing on the grid. **Hot water for the return** (≥ 0.35.0): the night before the

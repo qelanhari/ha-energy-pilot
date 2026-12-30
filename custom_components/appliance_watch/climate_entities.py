@@ -163,7 +163,7 @@ class VacationSensor(ClimateEntity, BinarySensorEntity):
                                     if planner.expected else None),
                 "plus_proche_km": (round(km, 1) if (km := planner.where.nearest_km(
                     dt_util.now())) is not None else None),
-                "arrivee_estimee": (f"{arriving:%H:%M}" if (arriving := planner.where.arriving(
+                "arrivee_estimee": (f"{arriving:%H:%M}" if (arriving := planner.arriving(
                     dt_util.now())) else None)}
 
 

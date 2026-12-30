@@ -13,6 +13,7 @@ from logic.fingerprints import Fingerprint
 from logic.loads import pool as pool_load
 from logic.loads import water_heater as water_load
 from logic.router_state import (
+    BARE_WARM_UP_S,
     RouterMemory,
     WaterMemory,
     as_dict,
@@ -132,6 +133,96 @@ def test_pump_step_is_booked_before_the_meter_shows_it():
     memory = RouterMemory(grid_smooth_w=-900.0)
     memory.book_pump_step(1, 2)
     assert memory.grid_smooth_w == pytest.approx(-900.0 + 680 - 200)
+
+
+def test_a_step_off_the_battery_s_charge_is_not_booked_on_the_grid_it_is_hidden_from():
+    memory = RouterMemory(grid_smooth_w=-45.0, bare_smooth_w=-615.0)
+    memory.book_pump_step(2, 0, hidden=True)
+    assert (memory.grid_smooth_w, memory.bare_smooth_w) == (-45.0, -1295.0)
+
+
+def test_an_ordinary_step_is_booked_on_both_meters():
+    memory = RouterMemory(grid_smooth_w=-900.0, bare_smooth_w=-900.0)
+    memory.book_pump_step(0, 1)
+    assert (memory.grid_smooth_w, memory.bare_smooth_w) == (-700.0, -700.0)
+
+
+# --- the meter without the battery ------------------------------------------
+
+# The first 30 s tick past the warm-up.
+WARM = timedelta(seconds=-(-BARE_WARM_UP_S // 30) * 30)
+NOON = datetime(2026, 12, 29, 11, 0, tzinfo=timezone.utc)
+
+
+def _fed(until: timedelta, watts: float = -1295.0) -> RouterMemory:
+    memory = RouterMemory()
+    for seconds in range(0, int(until.total_seconds()) + 1, 30):
+        memory.feed_bare(T0 + timedelta(seconds=seconds), watts)
+    return memory
+
+
+def test_the_bare_meter_s_first_readings_are_not_offered():
+    memory = _fed(WARM - timedelta(seconds=30))
+    assert memory.bare_w(memory.bare_at) is None
+    assert memory.bare_smooth_w == pytest.approx(-1295.0)
+
+
+def test_fed_long_enough_it_is_offered():
+    memory = _fed(WARM)
+    assert memory.bare_w(memory.bare_at) == pytest.approx(-1295.0)
+
+
+def test_it_is_smoothed_like_the_grid():
+    memory = _fed(WARM, watts=0.0)
+    later = memory.bare_at + timedelta(seconds=132)
+    memory.feed_bare(later, -1000.0)
+    assert memory.bare_w(later) == pytest.approx(-632.1, abs=0.5)
+
+
+def test_unread_for_a_tick_it_is_kept_but_not_offered():
+    memory = _fed(WARM)
+    tick = memory.bare_at + timedelta(seconds=30)
+    memory.feed_bare(tick, None)
+    assert memory.bare_w(tick) is None
+    memory.feed_bare(tick + timedelta(seconds=30), -1295.0)
+    assert memory.bare_w(tick + timedelta(seconds=30)) == pytest.approx(-1295.0)
+
+
+def test_after_a_long_gap_it_starts_over():
+    memory = _fed(WARM)
+    back = memory.bare_at + timedelta(minutes=20)
+    memory.feed_bare(back, -2000.0)
+    assert (memory.bare_w(back), memory.bare_smooth_w) == (None, -2000.0)
+
+
+def _pumping_memory(seen: datetime) -> dict:
+    memory = RouterMemory(grid_smooth_w=-45.0, grid_at=seen, bare_smooth_w=-615.0,
+                          bare_at=seen, bare_since=seen - timedelta(minutes=20))
+    return as_dict(memory)
+
+
+def test_the_bare_meter_survives_a_short_restart_warm():
+    now = NOON + timedelta(minutes=2)
+    restored = from_dict(_pumping_memory(NOON), now)
+    restored.feed_bare(now, -615.0)
+    assert restored.bare_w(now) == pytest.approx(-615.0)
+
+
+def test_the_bare_meter_is_dropped_after_five_minutes():
+    restored = from_dict(_pumping_memory(NOON), NOON + timedelta(minutes=6))
+    assert (restored.bare_smooth_w, restored.bare_since) == (None, None)
+
+
+def test_a_bare_meter_older_than_the_grid_is_not_stored():
+    memory = RouterMemory(grid_smooth_w=-45.0, grid_at=NOON, bare_smooth_w=-615.0,
+                          bare_at=NOON - timedelta(minutes=3), bare_since=NOON)
+    assert as_dict(memory)["bare_smooth_w"] is None
+
+
+def test_a_store_from_before_has_no_bare_meter():
+    data = _pumping_memory(NOON)
+    del data["bare_smooth_w"], data["bare_since"]
+    assert from_dict(data).bare_w(NOON) is None
 
 
 def test_leaving_v3_starts_the_cooldown():

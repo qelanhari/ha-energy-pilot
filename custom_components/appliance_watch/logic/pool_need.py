@@ -21,6 +21,9 @@ in winter only, and holds the pump to the day's need
   (`day_heat.lasts_the_peak`). The pump never makes the house buy a peak hour.
 * **Filtered, the stir waiting: stop.** v1 adds nothing once the filtration
   is done; the surplus goes to the battery until v2 can run (0.28.5).
+* **On holiday, the sun only.** The battery is kept for the empty house and
+  lends the pump nothing; the router still shows the pump the sun that
+  charges it (`router.PoolGrid`), as on any other day.
 * **Otherwise, as before.** What the day did not run is topped up at the end
   of the off-peak window (the brain's `winter_top_up_due`).
 
@@ -44,6 +47,9 @@ BATTERY = "batterie"
 OFF_PEAK = "heures creuses"
 # The stir, with a battery: the lowest speed that counts as one.
 STIR_SPEED: int = 2
+# Away, the battery is driven but lends the pump nothing: the day's need
+# runs on the sun alone (ahead of the charge, see ``router.PoolGrid``).
+HOLIDAY = "vacances — la batterie est gardée pour la maison"
 
 
 @dataclass(frozen=True)
@@ -56,6 +62,7 @@ class Context:
     heater_kwh: float | None = 0.0    # the tank's due today; None when unread
     heater_busy: bool = False         # the heater runs or starts
     machine_busy: bool = False        # a machine still has to heat
+    away: bool = False                # holiday: a driven battery kept for the house
 
 
 @dataclass(frozen=True)
@@ -99,7 +106,7 @@ def _refusal(i: pool_load.Inputs, thr: pool_load.Thresholds, ctx: Context) -> st
     if not i.daylight:
         return "nuit — complément en heures creuses"
     if ctx.heat is None:
-        return "batterie non pilotée"
+        return HOLIDAY if ctx.away else "batterie non pilotée"
     if ctx.machine_busy:
         return "une machine doit encore chauffer"
     if ctx.heater_busy:
@@ -195,6 +202,7 @@ def decide(i: pool_load.Inputs, thr: pool_load.Thresholds, brain: pool_load.Deci
 
 __all__ = [
     "BATTERY",
+    "HOLIDAY",
     "OFF_PEAK",
     "SOLAR",
     "Context",

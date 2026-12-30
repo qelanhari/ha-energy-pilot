@@ -17,7 +17,9 @@ from test_router_setup import (
     MIDDLE,
     CONTACTOR,
     HC,
+    POOL_WATER,
     ROUTER,
+    SPEED,
     TEMPO,
     _Integration,
     mocked,
@@ -43,7 +45,9 @@ from custom_components.appliance_watch.const import (
     CONF_CLIM_POWER,
     CONF_CLIM_ZONES,
     CONF_OUTDOOR_TEMP,
+    CONF_PRESENCE,
     CONF_TEMPO_NEXT,
+    CONF_ZONE_SALON,
     DOMAIN,
 )
 
@@ -602,3 +606,124 @@ async def test_a_top_up_runs_on_the_boost_on_once_off_once(hass, noon, monkeypat
     assert len(written(set_value, BOOST)) == 1
     await run(hass, noon, minutes=15)           # past its planned end
     assert written(set_value, BOOST)[1:] == [0.0]
+
+
+# ------------------------------------------------------ the pool on holiday
+
+SALON = "climate.zone_control_salon"
+PRESENCE = "input_boolean.presence"
+HOUSE = {CONF_ZONE_SALON: SALON, CONF_PRESENCE: PRESENCE}
+PINNED_W = 45                                   # what the ESS leaves on the grid
+
+
+def charge(hass, watts: float) -> None:
+    """``watts`` into the battery (out of it when negative), the grid pinned."""
+    power(hass, AC_IN, -PINNED_W)
+    power(hass, AC_OUT, -PINNED_W - watts)
+
+
+def speeds(set_value) -> list:
+    return written(set_value, SPEED)
+
+
+async def on_holiday(hass, freezer, config, *, charge_w: float = 1250.0,
+                     tempo: str = "Bleu"):
+    """A winter noon in Paris: nobody home, « Mode vacances » on, cold
+    water, nothing filtered yet, the sun going into the battery."""
+    await hass.config.async_set_time_zone("Europe/Paris")
+    freezer.move_to("2026-12-29 11:00:00+00:00")
+    sunny_noon(hass, export_w=PINNED_W)
+    hass.states.async_set(SPEED, "0")
+    hass.states.async_set(POOL_WATER, "10")
+    hass.states.async_set(TEMPO, tempo)
+    hass.states.async_set(SALON, "auto", {"temperature": 12, "current_temperature": 14})
+    hass.states.async_set(PRESENCE, "off")
+    battery_ok(hass, "60")
+    ess_as_found(hass, pv_w=1600)
+    charge(hass, charge_w)
+    turn_on, _, set_value = await with_time(hass)
+    entry = await setup_entry(hass, config | METERED | HOUSE)
+    coordinator = hass.data[DOMAIN][entry.entry_id]
+    await coordinator.planner.async_set_vacation_mode("on")
+    # The holiday did not begin on this tick: the grid as smoothed behind
+    # the battery, not the one the set-up's first reading left.
+    coordinator.router.memory.grid_smooth_w = -PINNED_W
+    await coordinator.router.async_set_piloting(True)
+    return coordinator, turn_on, set_value
+
+
+async def test_29_12_on_holiday_the_pump_s_day_runs_on_the_sun_that_charges_the_battery(
+        hass, freezer):
+    coordinator, turn_on, set_value = await on_holiday(hass, freezer, ROUTER | BATTERY)
+    router = coordinator.router
+    await run(hass, freezer, minutes=6)         # the bare meter's warm-up
+    assert (router.vacation, coordinator.battery.view.first) == (True, True)
+    assert speeds(set_value) == [2.0]           # the stir, ahead of the battery
+
+    charge(hass, 570)                           # v2 took its 680 W off the charge
+    await run(hass, freezer, minutes=10)
+    assert speeds(set_value) == [2.0]
+    # The heater is still behind the battery: its grid, and nothing to claim.
+    assert router.memory.grid_smooth_w == pytest.approx(-PINNED_W)
+    assert router.allocation.pool_yield_w == 0.0
+    assert router.allocation.pool_status.source == "solaire"
+
+    await run(hass, freezer, minutes=22)        # 30 min stirred
+    assert speeds(set_value) == [2.0, 1.0]      # the filtration, on the same sun
+    charge(hass, 1050)
+    router.memory.pool.filtered_min = 118.0     # …an hour and a half later
+    await run(hass, freezer, minutes=4)
+    assert speeds(set_value) == [2.0, 1.0, 0.0]
+
+    charge(hass, 1250)                          # covered: the battery takes it all
+    await run(hass, freezer, minutes=10)
+    assert speeds(set_value) == [2.0, 1.0, 0.0]
+    assert "batterie" in router.allocation.pool.reason
+    assert router.memory.grid_smooth_w == pytest.approx(-PINNED_W)
+    assert CONTACTOR not in [call.data["entity_id"] for call in turn_on]
+
+
+async def test_on_a_rouge_day_the_holiday_battery_stays_first(hass, freezer):
+    coordinator, _, set_value = await on_holiday(hass, freezer, ROUTER | BATTERY,
+                                                 tempo="Rouge")
+    await run(hass, freezer, minutes=10)
+    view = coordinator.battery.view
+    assert (view.first, view.pool_ahead) == (True, False)
+    assert coordinator.router.allocation.pool_on_charge is False
+    assert speeds(set_value) == []
+
+
+async def test_on_holiday_the_pump_never_starts_on_a_discharging_battery(hass, freezer):
+    coordinator, _, set_value = await on_holiday(hass, freezer, ROUTER | BATTERY,
+                                                 charge_w=-1000.0)
+    await run(hass, freezer, minutes=10)
+    assert coordinator.battery.view.pool_ahead is True
+    assert speeds(set_value) == []
+
+
+async def test_on_holiday_a_pump_under_way_stops_when_the_battery_starts_paying(
+        hass, freezer):
+    _, _, set_value = await on_holiday(hass, freezer, ROUTER | BATTERY)
+    await run(hass, freezer, minutes=6)
+    assert speeds(set_value) == [2.0]
+    charge(hass, -600)                          # the sun gone: 600 W out of it
+    await run(hass, freezer, minutes=8)
+    assert speeds(set_value) == [2.0, 1.0]      # down as the smoothed meter turns
+    charge(hass, -120)                          # v1 still on the battery
+    await run(hass, freezer, minutes=8)         # the pump's 5 min dwell
+    assert speeds(set_value) == [2.0, 1.0, 0.0]
+
+
+async def test_on_holiday_a_driven_battery_is_named_as_kept_for_the_house(hass, freezer):
+    coordinator, _, _ = await on_holiday(hass, freezer, DRIVEN, charge_w=100.0)
+    await coordinator.battery.async_set_driving(True)
+    await run(hass, freezer, minutes=6)
+    entry = coordinator.entry
+    state = hass.states.get(entity_id(hass, entry, "piscine_vitesse_cible"))
+    assert state.attributes["attente_batterie"].startswith("vacances")
+
+
+async def test_on_holiday_an_undriven_battery_is_still_called_undriven(hass, freezer):
+    coordinator, _, _ = await on_holiday(hass, freezer, ROUTER | BATTERY, charge_w=100.0)
+    await run(hass, freezer, minutes=6)
+    assert coordinator.router.allocation.pool_status.waiting == "batterie non pilotée"

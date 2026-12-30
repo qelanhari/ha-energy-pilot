@@ -628,6 +628,41 @@ async def test_close_during_a_stay_means_coming_back(hass, tuesday_noon):
     assert planner.away is False
 
 
+def north(hass, km: float) -> dict:
+    return {"latitude": hass.config.latitude + km / 111.2,
+            "longitude": hass.config.longitude}
+
+
+async def moved_during_a_stay(hass, freezer, km: float):
+    """Both 322 km away on holiday, then one of us ``km`` from home."""
+    planner = await located(hass, freezer, {Q: ("not_home", north(hass, 322)),
+                                            C: ("not_home", north(hass, 322))})
+    await planner.async_set_vacation_mode("on")
+    place(hass, Q, "not_home", **north(hass, km))
+    await run(hass, freezer, 3)
+    return planner
+
+
+async def test_an_outing_during_a_stay_warms_nothing(hass, tuesday_noon):
+    planner = await moved_during_a_stay(hass, tuesday_noon, 317)
+    assert (planner.where.arriving(dt_util.now()) is not None,
+            planner.occupancy.inputs.arriving) == (True, None)
+
+
+async def test_the_way_back_during_a_stay_is_seen(hass, tuesday_noon):
+    planner = await moved_during_a_stay(hass, tuesday_noon, 265)
+    assert planner.occupancy.inputs.arriving is not None
+
+
+async def test_where_we_slept_is_kept_across_a_restart(hass, tuesday_noon):
+    planner = await moved_during_a_stay(hass, tuesday_noon, 322)
+    planner.where.tracks[Q].slept_km = 322.0
+    await planner.async_flush()
+    planner.where.tracks.clear()
+    await planner.async_load()
+    assert planner.where.slept() == {Q: 322.0}
+
+
 async def test_leaving_a_place_asks_woosmap(hass, tuesday_noon, aioclient_mock):
     aioclient_mock.get("https://api.woosmap.com/distance/route/json", json={
         "status": "OK", "routes": [{"legs": [{"duration": {"value": 1500}}]}]})

@@ -13,8 +13,8 @@ pytest.importorskip("pytest_homeassistant")
 from homeassistant.util import dt as dt_util  # noqa: E402
 
 from custom_components.appliance_watch.const import DOMAIN
-from test_battery_setup import (DRIVEN, SETPOINT, battery_of, battery_ok, ess_as_found,
-                                with_time, written)
+from test_battery_setup import (BATTERY, DRIVEN, SETPOINT, battery_of, battery_ok, charge,
+                                ess_as_found, on_holiday, speeds, with_time, written)
 from test_router_setup import (BOOST, CONTACTOR, HC, HEATER, MIDDLE, POOL_WATER, ROUTER,
                                SPEED, TEMPO, drive, mocked, run, sunny_noon)
 from test_setup import GRID, power, setup_entry
@@ -150,3 +150,22 @@ async def test_in_full_sun_an_unread_colour_does_not_delay_the_setpoint(hass, fr
     await battery_of(hass, entry).async_set_driving(True)
     await run(hass, freezer, minutes=1)
     assert written(set_value, SETPOINT) == [-50.0]
+
+
+async def test_a_holiday_stir_under_way_is_judged_on_the_same_meter_after_a_restart(
+        hass, freezer):
+    """The meter without the battery is stored with its warm-up: the pump is
+    neither cut nor left unjudged for five minutes."""
+    coordinator, turn_on, set_value = await on_holiday(hass, freezer, ROUTER | BATTERY)
+    await run(hass, freezer, minutes=6)
+    charge(hass, 570)                               # v2 runs off the charge
+    await run(hass, freezer, minutes=10)
+    assert speeds(set_value) == [2.0]
+
+    await _reload(hass, coordinator.entry)
+    await run(hass, freezer, minutes=1)
+    router = hass.data[DOMAIN][coordinator.entry.entry_id].router
+    assert router.vacation is True
+    assert router.allocation.grid_for_pool_w == pytest.approx(-615.0, abs=5.0)
+    assert speeds(set_value) == [2.0]
+    assert CONTACTOR not in [call.data["entity_id"] for call in turn_on]

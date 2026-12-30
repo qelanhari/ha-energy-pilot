@@ -144,6 +144,112 @@ def test_a_route_time_replaces_the_pace() -> None:
     assert w.arriving(at(15)) == at(65)
 
 
+# ---------------------------------------------------------- during a stay
+
+
+def slept(km: float) -> Whereabouts:
+    """Slept ``km`` from home, the night before ``T0``."""
+    w = Whereabouts()
+    w.feed("q", km, at(-60))
+    w.locate(T0.replace(hour=3), 10, 100)
+    return w
+
+
+def test_an_outing_during_a_stay_is_no_return() -> None:
+    """Measured: 322 → 317 km, then a route time of 5 h 08."""
+    w = slept(322.1)
+    w.feed("q", 317.5, at(2))
+    w.set_route("q", 308 * 60, at(3))
+    w.feed("q", 314.4, at(18))
+    assert w.arriving(at(18), stay=True) is None
+
+
+def test_an_outing_is_no_return_even_after_a_restart() -> None:
+    """Where we slept is not known: the start of the approach counts."""
+    w = where(("q", 322.1, 0), ("q", 317.5, 2))
+    assert w.arriving(at(2), stay=True) is None
+
+
+def test_leaving_a_place_during_a_stay_is_no_return() -> None:
+    w = where(("q", 322, 0))
+    w.set_route("q", 300 * 60, at(0))
+    assert w.arriving(at(0), stay=True) is None
+
+
+def test_back_from_a_trip_farther_is_no_return() -> None:
+    """Slept at 322 km, 390 for the day: back to the hotel."""
+    w = slept(322)
+    w.feed("q", 390, at(0))
+    w.feed("q", 325, at(60))
+    assert w.arriving(at(60), stay=True) is None
+
+
+def test_fifty_kilometres_closer_is_the_return() -> None:
+    w = slept(322)
+    w.feed("q", 300, at(0))
+    w.feed("q", 272, at(20))
+    assert w.arriving(at(20), stay=True) is not None
+
+
+def test_a_return_with_a_turn_back_still_counts() -> None:
+    w = slept(322)
+    for km, minute in ((300, 0), (304, 5), (290, 15), (271, 30)):
+        w.feed("q", km, at(minute))
+    assert w.arriving(at(30), stay=True) is not None
+
+
+def test_a_stay_nearby_ends_half_way() -> None:
+    w = slept(60)
+    w.feed("q", 45, at(10))
+    before = w.arriving(at(10), stay=True)
+    w.feed("q", 29, at(25))
+    assert (before, w.arriving(at(25), stay=True) is not None) == (None, True)
+
+
+def test_a_return_driven_at_three_keeps_its_arrival() -> None:
+    w = slept(322)
+    for km, minute in ((250, 720), (130, 795)):  # 02:00, 03:15
+        w.feed("q", km, at(minute))
+        w.locate(at(minute), 10, 100)
+    assert w.arriving(at(795), stay=True) is not None
+
+
+def test_slept_away_off_the_calendar_an_outing_is_no_return() -> None:
+    w = slept(322)
+    w.feed("q", 317, at(2))
+    assert w.arriving(at(2)) is None
+
+
+def test_back_home_forgets_where_one_slept() -> None:
+    w = slept(9)
+    for km, minute in ((0.1, 0), (9, 60), (6.5, 65)):
+        w.feed("q", km, at(minute))
+    assert w.arriving(at(65)) is not None
+
+
+def test_where_one_slept_survives_a_restart() -> None:
+    w = Whereabouts()
+    w.load_slept(slept(322).slept())
+    w.feed("q", 385, at(0))
+    w.feed("q", 325, at(60))
+    assert w.arriving(at(60), stay=True) is None
+
+
+def test_a_night_at_home_is_no_stay() -> None:
+    w = slept(0.1)
+    w.feed("q", 322, at(0))
+    w.feed("q", 317, at(5))
+    assert w.arriving(at(5), stay=True) is None
+
+
+def test_an_unread_phone_keeps_where_it_slept() -> None:
+    w = slept(322)
+    w.feed("q", None, at(0))
+    w.feed("q", 390, at(5))
+    w.feed("q", 325, at(65))
+    assert w.arriving(at(65), stay=True) is None
+
+
 # ---------------------------------------------------------------- routes
 
 

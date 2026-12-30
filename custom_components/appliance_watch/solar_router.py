@@ -60,7 +60,7 @@ from .logic.day_heat import DEADLINE, sun_fills
 from .logic.loads import pool as pool_load
 from .logic.loads import water_heater as water_load
 from .logic.pattern import expected_kwh_for_day
-from .logic.router import Allocation, RunningAppliance, has_priority, route
+from .logic.router import Allocation, PoolGrid, RunningAppliance, has_priority, route
 from .logic.router import pool_yield_w as pump_yield_w
 from .logic.router_state import (
     CONTACTOR_DWELL_S,
@@ -275,6 +275,12 @@ class SolarRouter:
         bare = grid - (battery.ac_w or 0.0)
         seen_now = router_grid_w(grid, battery.ac_w, first=battery.first)
         smoothed = self.memory.feed_grid(now, seen_now)
+        # Smoothed apart: what a holiday's pump is judged on must not reach
+        # the heater, which stays behind the battery.
+        bare_now = bare if battery.ac_w is not None else None
+        self.memory.feed_bare(now, bare_now)
+        pool_grid = (PoolGrid(self.memory.bare_w(now), bare_now)
+                     if battery.pool_ahead else None)
         self.memory.feed_pv(now, self._watts(CONF_SOLAR))
         curve = await self.forecast.refresh(now)
         house = (unidentified_w if metered_house
@@ -287,7 +293,7 @@ class SolarRouter:
                                                      stirring=pump_speed >= 2)
         pool = self._pool_inputs(local, smoothed, pump_speed, filtered)
         # The pump's watts are the heater's by priority, over the hold too.
-        yielded = pump_yield_w(pool, self.pool_thresholds()) if powered else 0.0
+        yielded = pump_yield_w(pool, self.pool_thresholds(), pool_grid) if powered else 0.0
         water = replace(self._water_inputs(local, grid, smoothed, yielded),
                         battery_full=battery.full,
                         house_now_w=self._house_mean(now, house))
@@ -296,7 +302,8 @@ class SolarRouter:
         self.allocation = route(smoothed, water, self.water_thresholds(),
                                 pool, self.pool_thresholds(), running,
                                 heat=battery.day_heat, sky=self.sky,
-                                battery_full=battery.full, grid_now_w=seen_now)
+                                battery_full=battery.full, grid_now_w=seen_now,
+                                bare=pool_grid, away=battery.away)
         self.memory.pool.season = self.allocation.pool.season
         self.memory.water.hc_deferred = self.allocation.water.deferred
         # The skim request is spent once read, granted or not.
@@ -563,7 +570,9 @@ class SolarRouter:
         if await self._call("number", "set_value",
                             {"entity_id": self._entity(CONF_POOL_SPEED),
                              "value": float(decision.target_speed)}, decision.reason):
-            self.memory.book_pump_step(inputs.pump_speed, decision.target_speed)
+            self.memory.book_pump_step(
+                inputs.pump_speed, decision.target_speed,
+                hidden=self.allocation is not None and self.allocation.pool_on_charge)
             memory.speed_changed(now, decision)
 
     async def _call(self, domain: str, service: str, data: dict[str, Any],

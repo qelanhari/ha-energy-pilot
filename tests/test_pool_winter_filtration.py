@@ -48,7 +48,7 @@ def test_the_top_up_starts_so_as_to_end_with_the_window():
 
 def test_a_day_with_no_sun_runs_the_full_two_hours_from_four():
     assert decide(night(3, 59, stirred=0.0), Thresholds()).target_speed == 0
-    assert decide(night(4, 0, stirred=0.0), Thresholds()).target_speed == 3
+    assert decide(night(4, 0, stirred=0.0), Thresholds()).target_speed == 2
 
 
 def test_a_sunny_day_that_filtered_enough_needs_nothing():
@@ -110,9 +110,15 @@ def test_no_sun_stir_on_a_rouge_day():
     assert decide(day(grid=-1500.0, tempo_color="Rouge"), Thresholds()).target_speed == 0
 
 
-def test_without_sun_the_night_top_up_stirs_first_at_v3():
+def test_without_sun_the_night_top_up_stirs_first_at_v2():
     decision = decide(night(4, 0, stirred=0.0), Thresholds())
-    assert decision.target_speed == 3 and "brassage" in decision.reason
+    assert decision.target_speed == 2 and "brassage" in decision.reason
+    assert (decision.enter_v3, decision.leave_v3) == (False, False)
+
+
+def test_a_pump_found_at_v3_when_the_night_stir_begins_comes_down_to_v2():
+    decision = decide(night(4, 0, stirred=0.0, pump_speed=3), Thresholds())
+    assert (decision.target_speed, decision.enter_v3, decision.leave_v3) == (2, False, True)
 
 
 def test_then_the_top_up_carries_on_at_v1():
@@ -122,12 +128,12 @@ def test_then_the_top_up_carries_on_at_v1():
 
 def test_a_day_filtered_on_the_sun_but_never_stirred_stirs_before_six():
     assert decide(night(5, 29, filtered=150.0, stirred=0.0), Thresholds()).target_speed == 0
-    assert decide(night(5, 30, filtered=150.0, stirred=0.0), Thresholds()).target_speed == 3
+    assert decide(night(5, 30, filtered=150.0, stirred=0.0), Thresholds()).target_speed == 2
 
 
 def test_a_partial_sun_stir_is_finished_at_night():
     assert winter_stir_owed(night(5, 0, stirred=20.0), Thresholds()) == 10.0
-    assert decide(night(5, 50, filtered=150.0, stirred=20.0), Thresholds()).target_speed == 3
+    assert decide(night(5, 50, filtered=150.0, stirred=20.0), Thresholds()).target_speed == 2
 
 
 def test_no_stir_when_the_option_is_zero():

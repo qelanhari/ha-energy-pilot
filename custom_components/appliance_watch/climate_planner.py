@@ -171,6 +171,10 @@ class ClimatePlanner:
         if day.get("mode") in DAY_MODES:
             self._day = (str(day.get("jour")), day["mode"])
         self._load_places(data.get("lieux") or {})
+        people = entry_value(self.entry, CONF_PEOPLE, []) or []
+        self.where.load_slept({person: float(km)
+                               for person, km in (data.get("nuits") or {}).items()
+                               if person in people})
         self.roles = self.zone_roles()
 
     def _as_dict(self) -> dict[str, Any]:
@@ -181,7 +185,7 @@ class ClimatePlanner:
                     "nom": trip.name,
                     "depart": trip.leaves.isoformat() if trip.leaves else None,
                     "retour": trip.returns.isoformat() if trip.returns else None},
-                "lieux": self._places_as_dict(),
+                "lieux": self._places_as_dict(), "nuits": self.where.slept(),
                 "journee": None if self._day is None else {
                     "jour": self._day[0], "mode": self._day[1]}}
 
@@ -358,10 +362,17 @@ class ClimatePlanner:
             salon_dark_since=self._salon_dark_since(),
             tv_on=self._read.text(CONF_SALON_TV) == "playing",
             trips=self._trips(local),
-            arriving=None if self._someone_home() else self.where.arriving(local),
+            arriving=self.arriving(local),
             near=(self.where.nearby(local, self.settings.near_km)
                   if self.near else None),
             expected=None if self._someone_home() else self.expected)
+
+    def arriving(self, local: datetime) -> datetime | None:
+        """Someone on their way home; during a stay, once they really left it."""
+        if self._someone_home():
+            return None
+        start, end = self._away_span(local, self.settings.trip_back)
+        return self.where.arriving(local, stay=start is not None and start <= local < end)
 
     def _trips(self, local: datetime) -> tuple[Span, ...]:
         if self._someone_home() or self.near:

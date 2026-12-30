@@ -23,6 +23,9 @@ reserved against the heater's start, which commits two hours — see
 :class:`RunningAppliance`. The pump, which stops at once, is not held back:
 it makes way when a machine heats.
 
+One exception to the order, on holiday: the battery is served first, but the
+pump's winter day still goes ahead of its charge — see :class:`PoolGrid`.
+
 Pure module: no Home Assistant import, no I/O.
 """
 
@@ -120,6 +123,22 @@ def heating_done(name: str, *, stage: str | None = None, heats: int = 0,
 
 
 @dataclass(frozen=True)
+class PoolGrid:
+    """The meter without the battery, for the pump's day on a holiday.
+
+    Away, the battery comes first and its charge is hidden from the loads
+    (``battery_control.router_grid_w``): the heater waits for a real export.
+    The pump's winter need — two hours, of which the stir — is still judged
+    as on any other day, the charge counted as surplus and a discharge as a
+    draw: behind the battery it never ran at noon and fell to the off-peak
+    top-up (measured: 1 250 W into the battery, −45 W shown to the pump).
+    """
+
+    smooth_w: float | None      # None: unread, or not fed for long enough
+    now_w: float | None         # the same meter, unsmoothed
+
+
+@dataclass(frozen=True)
 class Allocation:
     """What the router decided, and enough of its reasoning to display it."""
 
@@ -132,6 +151,9 @@ class Allocation:
     # The pump's draw above v1 in automatic mode, counted as surplus for the
     # heater (and the armed washer): the pump yields it.
     pool_yield_w: float = 0.0
+    # The pump runs, or would, off the battery's charge: the grid the battery
+    # is first on does not show its draw (see ``PoolGrid``).
+    pool_on_charge: bool = False
     # The pump's day: needed, done, what pays for it, why it waits.
     pool_status: pool_need.Status = pool_need.Status()
 
@@ -141,16 +163,31 @@ def appliance_reserve_w(running: list[RunningAppliance]) -> float:
     return sum(appliance.reserve_w for appliance in running)
 
 
+def on_charge(pool_inputs: pool_load.Inputs, pool_thr: pool_load.Thresholds,
+              bare: PoolGrid | None) -> bool:
+    """A holiday's winter day: the pump runs off the battery's charge.
+
+    Stopped, its watts go back into the battery, not onto the meter the
+    battery is first on: nothing the heater could claim.
+    """
+    return bare is not None and _solar_only(pool_inputs, pool_thr)
+
+
 def pool_yield_w(pool_inputs: pool_load.Inputs,
-                 pool_thr: pool_load.Thresholds | None = None) -> float:
+                 pool_thr: pool_load.Thresholds | None = None,
+                 bare: PoolGrid | None = None) -> float:
     """What the pump would give back to the heater, which comes first.
 
     Summer: everything above v1, the filtration floor. Winter: all of it —
     v1 then runs on the sun alone, so its watts are surplus too. A speed
-    chosen by hand is the user's, and gives nothing.
+    chosen by hand is the user's, and gives nothing. Neither does a pump
+    run off the battery's charge (:func:`on_charge`).
     """
+    pool_thr = pool_thr or pool_load.Thresholds()
     speed = pool_load._safe_speed(pool_inputs.pump_speed)
-    if _solar_only(pool_inputs, pool_thr or pool_load.Thresholds()):
+    if on_charge(pool_inputs, pool_thr, bare):
+        return 0.0
+    if _solar_only(pool_inputs, pool_thr):
         return float(pool_load.PUMP_W[speed])
     if pool_inputs.mode not in (pool_load.MODE_AUTO, pool_load.MODE_SUMMER):
         return 0.0
@@ -181,6 +218,8 @@ def route(
     sky: Sky | None = None,
     battery_full: bool | None = None,
     grid_now_w: float | None = None,
+    bare: PoolGrid | None = None,
+    away: bool = False,
 ) -> Allocation:
     """Decide for every load, in priority order.
 
@@ -199,10 +238,15 @@ def route(
 
     ``grid_now_w`` is the same meter, unsmoothed: the pump steps up only if
     it agrees (see :func:`_confirmed`).
+
+    ``bare`` is given while a holiday serves the battery first (and it still
+    stores): the pump's winter day is then judged on the meter without the
+    battery, the heater still on ``grid_smooth_w`` (see :class:`PoolGrid`).
+    ``away`` only names the holiday in the pump's reason.
     """
     running = running or []
     reserve = appliance_reserve_w(running)
-    yielded = pool_yield_w(pool_inputs, pool_thr)
+    yielded = pool_yield_w(pool_inputs, pool_thr, bare)
 
     # A reserve makes the grid look *less* favourable: it is surplus already
     # spoken for. The pump's borrowed watts make it look *more* favourable:
@@ -223,13 +267,12 @@ def route(
     elif water.signal_switch_on:
         claimed = max(0.0, water_thr.heater_nominal_w - water_inputs.heater_power_w)
 
-    pool_grid = grid_smooth_w + claimed
-    seen_pool = replace(pool_inputs, grid_w=pool_grid)
-    brain = _confirmed(seen_pool, pool_thr, grid_now_w, claimed)
+    seen_pool, brain = _pool_brain(replace(pool_inputs, grid_w=grid_smooth_w + claimed),
+                                   pool_thr, grid_now_w, claimed, bare)
     pool, pool_status = pool_need.decide(
         seen_pool, pool_thr, brain,
         pool_need.Context(
-            full=battery_full, heat=heat, sky=sky,
+            away=away, full=battery_full, heat=heat, sky=sky,
             heater_kwh=day_heat.owed_kwh(water_inputs, water_thr, heat) if heat else 0.0,
             heater_busy=(water.signal_switch_on or water_inputs.signal_currently_on
                          or water.boost_until is not None),
@@ -240,9 +283,10 @@ def route(
         pool=pool,
         grid_smooth_w=grid_smooth_w,
         appliance_reserve_w=reserve,
-        grid_for_pool_w=pool_grid,
+        grid_for_pool_w=seen_pool.grid_w,
         claimed_by_water_w=claimed,
         pool_yield_w=yielded,
+        pool_on_charge=on_charge(pool_inputs, pool_thr, bare),
         pool_status=pool_status,
     )
 
@@ -269,6 +313,23 @@ def _confirmed(seen: pool_load.Inputs, thr: pool_load.Thresholds,
                    reason="surplus pas encore confirmé par le compteur")
 
 
+def _pool_brain(seen: pool_load.Inputs, thr: pool_load.Thresholds,
+                grid_now_w: float | None, claimed: float, bare: PoolGrid | None
+                ) -> tuple[pool_load.Inputs, pool_load.Decision]:
+    """The pump's brain and the grid it was shown: the bare one on a holiday."""
+    if bare is None or not on_charge(seen, thr, bare):
+        return seen, _confirmed(seen, thr, grid_now_w, claimed)
+    if bare.smooth_w is None:
+        # Unread or just fed: it starts nothing, and stops nothing either.
+        speed = pool_load._safe_speed(seen.pump_speed)
+        held = replace(pool_load.decide(seen, thr), target_speed=speed, enter_v3=False,
+                       leave_v3=False,
+                       reason="vacances : compteur hors batterie en attente, vitesse tenue")
+        return seen, held
+    seen = replace(seen, grid_w=bare.smooth_w + claimed)
+    return seen, _confirmed(seen, thr, bare.now_w, claimed)
+
+
 def summary(allocation: Allocation) -> str:
     """One line for a log or a sensor attribute."""
     parts = [f"réseau {allocation.grid_smooth_w:.0f} W"]
@@ -284,9 +345,11 @@ __all__ = [
     "WASHER_HEATING_OVER",
     "Allocation",
     "RunningAppliance",
+    "PoolGrid",
     "appliance_reserve_w",
     "has_priority",
     "heating_done",
+    "on_charge",
     "pool_yield_w",
     "route",
     "summary",

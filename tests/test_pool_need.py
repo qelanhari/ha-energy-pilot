@@ -14,6 +14,7 @@ from logic.day_heat import DayHeat  # noqa: E402
 from logic.loads import pool as pool_load  # noqa: E402
 from logic.pool_need import (  # noqa: E402
     BATTERY,
+    HOLIDAY,
     OFF_PEAK,
     SOLAR,
     Context,
@@ -226,6 +227,20 @@ def test_the_battery_does_not_run_the_pump_when(change, word):
     assert word in status.waiting
 
 
+def test_on_holiday_a_driven_battery_is_not_called_undriven():
+    decision, status = run(pool(grid_w=50.0), replace(driven(), heat=None, away=True))
+    assert decision.target_speed == 0
+    assert status.waiting == HOLIDAY
+    assert "vacances" in decision.reason and "non pilotée" not in decision.reason
+
+
+def test_on_holiday_the_filtration_done_the_stir_waits_under_the_same_name():
+    i = pool(grid_w=-45.0, filtered=130.0, stirred=10.0)
+    decision, status = run(i, replace(driven(), heat=None, away=True))
+    assert (decision.target_speed, status.waiting) == (0, HOLIDAY)
+    assert "vacances" in decision.reason
+
+
 @pytest.mark.parametrize("colour", ["Rouge", None])
 def test_never_on_a_rouge_or_unread_day(colour):
     decision, status = run(pool(grid_w=50.0, tempo_color=colour), driven())
@@ -244,4 +259,4 @@ def test_the_off_peak_top_up_is_unchanged_and_named():
              now=at(4, 30) + timedelta(days=1))
     decision, status = run(i, driven())
     assert decision == pool_load.decide(i, THR)
-    assert (decision.target_speed, status.source) == (3, OFF_PEAK)
+    assert (decision.target_speed, status.source) == (2, OFF_PEAK)

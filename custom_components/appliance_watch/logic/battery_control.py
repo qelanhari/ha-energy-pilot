@@ -328,7 +328,12 @@ class BatteryView:
 
     ac_w: float | None = None         # > 0 charging; None when unread
     first: bool = False               # the battery outranks heater and pump
+    # First for a holiday alone, and still storing: the pump's winter day
+    # still goes ahead of it (``router.PoolGrid``).
+    pool_ahead: bool = False
     day_heat: DayHeat | None = None   # None: no battery-assisted heating
+    # Driven and well, its energy kept for the empty house: not "undriven".
+    away: bool = False
     full: bool | None = None          # at its ceiling; None: no battery read
 
 

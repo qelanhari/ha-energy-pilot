@@ -372,13 +372,18 @@ class BatteryManager:
                        clim_w=self._clim_draw(local),
                        boost=bool(entry_value(self.entry, CONF_BOOST)),
                        asap=self.router.return_at is not None)
+        today = self.router.tempo_today()
+        driven = self.driving and self.healthy
         self.view = BatteryView(
             ac_w=self.power_w if self.measures_power else None,
-            first=(self.vacation
-                   or battery_first(local, self.router.tempo_today(), self._is_hc())),
+            first=self.vacation or battery_first(local, today, self._is_hc()),
+            # A day known Rouge gives way to nothing; a full battery stores
+            # nothing the pump could take.
+            pool_ahead=self.vacation and not is_rouge(today) and not full,
             # The heater counts on the battery only when it is driven and well,
             # and never away: what it stores is for the clim and the return.
-            day_heat=heat if self.driving and self.healthy and not self.vacation else None,
+            day_heat=heat if driven and not self.vacation else None,
+            away=driven and self.vacation,
             # Unread, the pump is left to its own rules.
             full=full if self.measures_power and self.soc_pct is not None else None)
         return self.view

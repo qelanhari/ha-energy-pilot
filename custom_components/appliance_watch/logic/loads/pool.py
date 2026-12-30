@@ -29,6 +29,9 @@ from ..tempo import BLEU, is_rouge, maybe_rouge
 # back. v3 has not run since the meter was fitted: still the hand figure.
 PUMP_W: dict[int, int] = {0: 0, 1: 200, 2: 680, 3: 1100}
 
+# ROUTEUR: the stir of the off-peak top-up, bought on the grid: v2, not v3.
+NIGHT_STIR_SPEED: int = 2
+
 MODE_AUTO = "auto"
 MODE_WINTER = "winter"
 # ROUTEUR: summer by hand, whatever the water says — the mirror of winter.
@@ -118,7 +121,7 @@ class Thresholds:
     # ROUTEUR: v1 alone does not stir a cold pool: in November 2026 algae
     # settled in the corners and on the floor, chlorine notwithstanding. So
     # winter also runs this much a day at v3 (v2 if the sun pays for no
-    # more), on the sun when it can, otherwise at v3 at the start of the
+    # more), on the sun when it can, otherwise at v2 at the start of the
     # off-peak top-up. Counts towards the daily filtration.
     winter_stir_minutes: float = 30.0
     hc_end: time = time(6, 0)
@@ -291,12 +294,14 @@ def _decide_impl(i: Inputs, thr: Thresholds, season: str) -> Decision:
         if owed is not None:
             stir = winter_stir_owed(i, thr)
             if stir > 0:
+                # v2 stirs as well as v3 for 680 W against 1 100: v3 is for
+                # the sun. A pump found at v3 comes down at once.
                 return Decision(
-                    target_speed=3,
-                    reason=f"hiver : brassage v3 en heures creuses "
+                    target_speed=NIGHT_STIR_SPEED,
+                    reason=f"hiver : brassage v{NIGHT_STIR_SPEED} en heures creuses "
                            f"({stir:.0f} min sur {thr.winter_stir_minutes:.0f})",
-                    enter_v3=not was_v3,
-                    leave_v3=False,
+                    enter_v3=False,
+                    leave_v3=was_v3,
                 )
             return Decision(
                 target_speed=1,

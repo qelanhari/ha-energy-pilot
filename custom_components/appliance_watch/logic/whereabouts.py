@@ -17,6 +17,10 @@ were last seen (a reading, even unchanged), and the HA zone they are in.
   closest point, by 30 min past the arrival, or by 2 h of silence. A route
   time (Woosmap) asked when someone moves home or leaves a place replaces
   the pace while it holds.
+* **During a stay** (on the calendar, or slept away), it counts only once the
+  person is ``STAY_DROP_KM`` closer than where they slept (half the way, for
+  a stay nearer than twice that): a drive of 4 km, 322 km
+  from home, preheated the bedrooms for that evening.
 """
 
 from __future__ import annotations
@@ -33,6 +37,8 @@ FAR_SILENT = timedelta(hours=24)
 ARRIVAL_GRACE = timedelta(minutes=30)
 SPEED_KMH = (20.0, 110.0)
 AT_HOME_KM = 0.5
+STAY_DROP_KM = 50.0
+ASLEEP_HOURS = (3, 4)  # where one is then is where one stays
 EXIT_NEAR, EXIT_FAR = 1.2, 0.9
 # Route requests: on a move home or leaving a place, at most this often.
 ROUTE_EVERY = timedelta(minutes=10)
@@ -75,6 +81,8 @@ class Track:
     departed: datetime | None = None  # left a named place
     pace_kmh: float | None = None  # armed approach
     closest_km: float | None = None
+    start_km: float | None = None  # where the approach began
+    slept_km: float | None = None  # last night, away from home
     route_eta: datetime | None = None
     route_at: datetime | None = None
     route_km: float | None = None
@@ -87,9 +95,16 @@ class Track:
         return self.km is not None and self.seen is not None and now - self.seen <= FRESH
 
     def release(self) -> None:
-        self.pace_kmh = self.closest_km = None
+        self.pace_kmh = self.closest_km = self.start_km = None
         self.route_eta = self.route_at = self.route_km = None
         self.departed = None
+
+    def leaving_stay(self) -> bool:
+        """Closer than the stay by more than an outing."""
+        base = self.slept_km if self.slept_km is not None else self.start_km
+        if base is None or self.km is None:
+            return False
+        return self.km <= base - min(STAY_DROP_KM, base / 2)
 
 
 @dataclass
@@ -102,10 +117,12 @@ class Whereabouts:
              kind: str = ELSEWHERE) -> None:
         track = self.tracks.setdefault(person, Track())
         if km is None:
-            self.tracks[person] = Track()
+            self.tracks[person] = Track(slept_km=track.slept_km)
             return
         track.seen = max(seen or at, track.seen or at)
         track.kind = kind
+        if km <= AT_HOME_KM:
+            track.slept_km = None
         if zone != track.zone:
             if track.zone not in (None, *HOME_ZONES) and zone == "not_home":
                 track.departed = at
@@ -120,6 +137,12 @@ class Whereabouts:
 
     def locate(self, now: datetime, near_km: float, far_km: float) -> str:
         tracks = list(self.tracks.values())
+        if now.hour in ASLEEP_HOURS:
+            for track in tracks:
+                # On the way home at that hour is not asleep.
+                if (track.km is not None and track.km > AT_HOME_KM
+                        and track.pace_kmh is None and track.route_eta is None):
+                    track.slept_km = track.km
         fresh = [t.km for t in tracks if t.fresh(now) and t.km is not None]
         self.band = _band(self.band, tracks, fresh, now, near_km, far_km)
         return self.band
@@ -139,11 +162,23 @@ class Whereabouts:
         fresh = [t.km for t in self.tracks.values() if t.fresh(now) and t.km is not None]
         return min(fresh) if fresh else None
 
+    def slept(self) -> dict[str, float]:
+        """Where each slept, away from home: kept across restarts."""
+        return {person: track.slept_km for person, track in self.tracks.items()
+                if track.slept_km is not None}
+
+    def load_slept(self, slept: dict[str, float]) -> None:
+        for person, km in slept.items():
+            self.tracks.setdefault(person, Track()).slept_km = km
+
     # ---------------------------------------------------------- arrival
 
-    def arriving(self, now: datetime) -> datetime | None:
-        """The earliest arrival of someone on their way home."""
-        due = [eta for track in self.tracks.values() if (eta := _eta(track, now)) is not None]
+    def arriving(self, now: datetime, *, stay: bool = False) -> datetime | None:
+        """The earliest arrival of someone on their way home. On a ``stay``,
+        or having slept away, an outing around the place is not a return."""
+        due = [eta for track in self.tracks.values()
+               if (eta := _eta(track, now)) is not None
+               and (track.leaving_stay() or not (stay or track.slept_km is not None))]
         return min(due) if due else None
 
     def wants_route(self, person: str, now: datetime) -> bool:
@@ -167,6 +202,8 @@ class Whereabouts:
         track.route_at, track.route_km = now, track.km
         if track.closest_km is None:
             track.closest_km = track.km
+        if track.start_km is None:
+            track.start_km = track.km
 
     def route_asked(self, person: str, now: datetime) -> None:
         """A request went out (answered or not): not again before ROUTE_EVERY."""
@@ -190,6 +227,8 @@ def _approach(track: Track) -> None:
     speed = drop / (gap.total_seconds() / 3600)
     track.pace_kmh = min(max(speed, SPEED_KMH[0]), SPEED_KMH[1])
     track.closest_km = last.km if track.closest_km is None else min(track.closest_km, last.km)
+    if track.start_km is None:
+        track.start_km = before.km
 
 
 def _eta(track: Track, now: datetime) -> datetime | None:

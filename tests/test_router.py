@@ -18,10 +18,12 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent
 from logic.router import (
     HEATING_W,
     Allocation,
+    PoolGrid,
     RunningAppliance,
     appliance_reserve_w,
     has_priority,
     heating_done,
+    on_charge,
     pool_yield_w,
     route,
     summary,
@@ -350,6 +352,237 @@ def test_with_a_battery_storing_the_router_reports_the_pump_s_day(
 
     assert allocation.pool.target_speed == 0
     assert allocation.pool_status.needed_min == 120.0
+
+
+# ---------------------------------------------------------------------------
+# On holiday the battery is first — but the pump's day goes ahead of its charge
+# ---------------------------------------------------------------------------
+
+# Measured, away: 1 250 W into the battery, the grid pinned at −45 W.
+PINNED_W = -45.0
+CHARGING_W = 1250.0
+
+
+def _away(base_inputs, **kw):
+    """A tank worth heating, on holiday: on a real surplus only."""
+    return replace(base_inputs, vacation=True, grid_smooth_w=PINNED_W, tank_middle_c=45.0,
+                   energy_needed_kwh=2.0, **kw)
+
+
+def _winter(pool_inputs, speed: int, **kw):
+    """A winter day with its stir still owed, the pump at ``speed``."""
+    return replace(_stir_owed(pool_inputs, **kw), pump_speed=speed)
+
+
+def _holiday(base_inputs, thr, pool, pool_thr, *, bare_w, first_w=PINNED_W,
+             now_w=None) -> Allocation:
+    """The battery first, the meter without it handed over for the pump."""
+    bare = PoolGrid(bare_w, bare_w if now_w is None else now_w)
+    return route(first_w, _away(base_inputs), thr, pool, pool_thr,
+                 battery_full=False, grid_now_w=first_w, bare=bare, away=True)
+
+
+def test_29_12_on_holiday_the_stir_runs_on_the_sun_that_charges_the_battery(
+    base_inputs, router_thr, pool_inputs, pool_thr, t0
+):
+    pool = _winter(pool_inputs, 0, now=t0)
+    allocation = _holiday(base_inputs, router_thr, pool, pool_thr,
+                          bare_w=PINNED_W - CHARGING_W)
+
+    assert allocation.pool.target_speed == 2
+    assert allocation.pool_status.source == "solaire"
+    assert allocation.grid_for_pool_w == pytest.approx(PINNED_W - CHARGING_W)
+    assert allocation.pool_on_charge is True
+
+
+def test_without_that_meter_the_holiday_keeps_the_pump_behind_the_battery(
+    base_inputs, router_thr, pool_inputs, pool_thr, t0
+):
+    """A Rouge peak hour, or a full battery: the battery manager hands none."""
+    pool = _winter(pool_inputs, 0, now=t0)
+    allocation = route(PINNED_W, _away(base_inputs), router_thr, pool, pool_thr,
+                       battery_full=False, grid_now_w=PINNED_W, away=True)
+
+    assert allocation.pool.target_speed == 0
+    assert "vacances" in allocation.pool_status.waiting
+    assert allocation.pool_on_charge is False
+
+
+def test_the_stir_is_v2_and_no_more_while_the_battery_stores(
+    base_inputs, router_thr, pool_inputs, pool_thr, t0
+):
+    pool = _winter(pool_inputs, 0, now=t0)
+    allocation = _holiday(base_inputs, router_thr, pool, pool_thr, bare_w=-3000.0)
+
+    assert (allocation.pool.target_speed, allocation.pool.enter_v3) == (2, False)
+
+
+@pytest.mark.parametrize(("bare_w", "speed"), [
+    (-900.0, 2),      # 680 W and the 200 W margin
+    (-800.0, 1),      # short of v2: the filtration, as on any other day
+    (-300.0, 0),      # short of v1 and its margin
+    (300.0, 0),       # the battery discharging is a draw, not a surplus
+])
+def test_it_starts_only_on_a_charge_that_pays_for_it(
+    base_inputs, router_thr, pool_inputs, pool_thr, t0, bare_w, speed
+):
+    pool = _winter(pool_inputs, 0, now=t0)
+    allocation = _holiday(base_inputs, router_thr, pool, pool_thr, bare_w=bare_w,
+                          first_w=max(bare_w, PINNED_W))
+
+    assert allocation.pool.target_speed == speed
+
+
+def test_the_step_up_waits_for_the_live_meter_without_the_battery(
+    base_inputs, router_thr, pool_inputs, pool_thr, t0
+):
+    pool = _winter(pool_inputs, 0, now=t0)
+    allocation = _holiday(base_inputs, router_thr, pool, pool_thr,
+                          bare_w=PINNED_W - CHARGING_W, now_w=-100.0)
+
+    assert allocation.pool.target_speed == 0
+
+
+def test_under_way_the_stir_holds_within_the_hysteresis_of_the_same_meter(
+    base_inputs, router_thr, pool_inputs, pool_thr, t0
+):
+    """v2 took 680 of the 1 250 W; a cloud leaves 0 W of charge: still no draw."""
+    pool = _winter(pool_inputs, 2, now=t0)
+    allocation = _holiday(base_inputs, router_thr, pool, pool_thr, bare_w=PINNED_W)
+
+    assert allocation.pool.target_speed == 2
+
+
+@pytest.mark.parametrize(("bare_w", "speed"), [
+    (120.0, 1),       # 120 W out of the battery at v2: v1 fits in the sun left
+    (600.0, 0),       # not even v1: nothing runs on the battery
+])
+def test_when_the_sun_fades_the_pump_steps_down_rather_than_run_on_the_battery(
+    base_inputs, router_thr, pool_inputs, pool_thr, t0, bare_w, speed
+):
+    pool = _winter(pool_inputs, 2, now=t0)
+    allocation = _holiday(base_inputs, router_thr, pool, pool_thr, bare_w=bare_w,
+                          first_w=bare_w)
+
+    assert allocation.pool.target_speed == speed
+    assert allocation.pool_status.source != "batterie"
+
+
+def test_the_stir_done_the_filtration_goes_on_at_v1_on_the_same_sun(
+    base_inputs, router_thr, pool_inputs, pool_thr, t0
+):
+    pool = replace(_winter(pool_inputs, 2, now=t0), stirred_today_min=30.0,
+                   filtered_today_min=30.0)
+    allocation = _holiday(base_inputs, router_thr, pool, pool_thr, bare_w=-615.0)
+
+    assert allocation.pool.target_speed == 1
+
+
+def test_the_owed_filtration_starts_at_v1_on_the_charge(
+    base_inputs, router_thr, pool_inputs, pool_thr, t0
+):
+    pool = replace(_winter(pool_inputs, 0, now=t0), stirred_today_min=30.0)
+    allocation = _holiday(base_inputs, router_thr, pool, pool_thr,
+                          bare_w=PINNED_W - CHARGING_W)
+
+    assert allocation.pool.target_speed == 1
+
+
+def test_the_day_s_need_covered_the_pump_stops_and_the_battery_takes_the_sun(
+    base_inputs, router_thr, pool_inputs, pool_thr, t0
+):
+    pool = replace(_winter(pool_inputs, 1, now=t0), stirred_today_min=30.0,
+                   filtered_today_min=125.0)
+    allocation = _holiday(base_inputs, router_thr, pool, pool_thr, bare_w=-1000.0)
+
+    assert allocation.pool.target_speed == 0
+    assert "batterie" in allocation.pool.reason
+
+
+@pytest.mark.parametrize("speed", [1, 2])
+def test_a_pump_off_the_charge_is_nothing_the_heater_can_claim(
+    base_inputs, router_thr, pool_inputs, pool_thr, t0, speed
+):
+    """Stopped, its watts go back into the battery: the heater sees what it
+    saw with the pump off, and stays off."""
+    running = _winter(pool_inputs, speed, now=t0)
+    allocation = _holiday(base_inputs, router_thr, running, pool_thr, bare_w=-615.0)
+    stopped = _holiday(base_inputs, router_thr, replace(running, pump_speed=0),
+                       pool_thr, bare_w=-615.0)
+
+    assert allocation.pool_yield_w == 0.0
+    assert allocation.water == stopped.water
+    assert allocation.water.signal_switch_on is False
+
+
+def test_even_a_charge_that_would_pay_for_the_heater_does_not_start_it(
+    base_inputs, router_thr, pool_inputs, pool_thr, t0
+):
+    pool = _winter(pool_inputs, 0, now=t0)
+    allocation = _holiday(base_inputs, router_thr, pool, pool_thr, bare_w=-3000.0)
+
+    assert allocation.water.signal_switch_on is False
+    assert allocation.claimed_by_water_w == 0.0
+
+
+@pytest.mark.parametrize(("colour", "speed"), [("Rouge", 0), (None, 2), ("Blanc", 2)])
+def test_the_colour_weighs_as_on_any_other_day(
+    base_inputs, router_thr, pool_inputs, pool_thr, t0, colour, speed
+):
+    """Rouge stops the winter pump all day; unread is not Rouge for the sun."""
+    pool = _winter(pool_inputs, 0, now=t0, tempo_color=colour)
+    allocation = _holiday(base_inputs, router_thr, pool, pool_thr,
+                          bare_w=PINNED_W - CHARGING_W)
+
+    assert allocation.pool.target_speed == speed
+
+
+def test_a_meter_not_fed_yet_starts_nothing(
+    base_inputs, router_thr, pool_inputs, pool_thr, t0
+):
+    pool = _winter(pool_inputs, 0, now=t0)
+    allocation = route(PINNED_W, _away(base_inputs), router_thr, pool, pool_thr,
+                       battery_full=False, bare=PoolGrid(None, -1295.0), away=True)
+
+    assert allocation.pool.target_speed == 0
+
+
+def test_a_meter_unread_for_a_tick_does_not_stop_a_pump_under_way(
+    base_inputs, router_thr, pool_inputs, pool_thr, t0
+):
+    pool = _winter(pool_inputs, 2, now=t0)
+    allocation = route(PINNED_W, _away(base_inputs), router_thr, pool, pool_thr,
+                       battery_full=False, bare=PoolGrid(None, None), away=True)
+
+    assert (allocation.pool.target_speed, allocation.pool_yield_w) == (2, 0.0)
+
+
+def test_at_night_the_off_peak_top_up_is_untouched(
+    base_inputs, router_thr, pool_inputs, pool_thr, t0
+):
+    """05:35, the stir still owed: on the off-peak grid, whatever the battery."""
+    night = t0.replace(hour=5, minute=35)
+    pool = _winter(pool_inputs, 0, now=night, daylight=False, is_hc=True,
+                      filtered_today_min=120.0)
+    usual = route(300.0, _away(base_inputs), router_thr, pool, pool_thr, battery_full=False)
+    allocation = _holiday(base_inputs, router_thr, pool, pool_thr, bare_w=-2000.0,
+                          first_w=300.0)
+
+    assert allocation.pool == usual.pool
+    assert (allocation.pool.target_speed, allocation.pool_on_charge) == (2, False)
+
+
+def test_summer_and_a_speed_set_by_hand_stay_behind_the_battery(pool_inputs, pool_thr):
+    bare = PoolGrid(-1295.0, -1295.0)
+    assert on_charge(replace(pool_inputs, pump_speed=2), pool_thr, bare) is False
+    by_hand = replace(pool_inputs, pump_speed=2, water_temp_c=9.0, mode="v2")
+    assert on_charge(by_hand, pool_thr, bare) is False
+
+
+def test_off_holiday_a_winter_v2_is_still_the_heater_s(pool_inputs, pool_thr):
+    winter = replace(pool_inputs, pump_speed=2, water_temp_c=9.0)
+    assert pool_yield_w(winter, pool_thr) == pytest.approx(680.0)
+    assert pool_yield_w(winter, pool_thr, PoolGrid(-615.0, -615.0)) == 0.0
 
 
 # ---------------------------------------------------------------------------
