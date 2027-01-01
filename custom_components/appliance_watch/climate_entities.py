@@ -127,7 +127,7 @@ class ClimWithoutDemandSensor(ClimateEntity, BinarySensorEntity):
 
 
 class VacationSensor(ClimateEntity, BinarySensorEntity):
-    """On while away on holiday: the clim at its frost guard, the heater on
+    """On while away on holiday: the clim at its holiday setpoints, the heater on
     the sun alone, the battery first."""
 
     _attr_icon = "mdi:bag-suitcase"

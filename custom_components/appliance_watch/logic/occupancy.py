@@ -76,10 +76,13 @@ class HouseSettings:
     salon_floor_c: float = 18
     bedroom_floor_c: float = 16
     rouge_max_cut_c: float = 2
-    # Away on holiday: frost guard, more on a full battery's surplus, back
-    # warm on the last day at trip_back.
+    # Away on holiday: the salon and the parents' room held at their own
+    # setpoint, the others at the frost guard; more on a full battery's
+    # surplus, back warm on the last day at trip_back.
     trip_back: time = time(18, 0)
     trip_c: float = 12
+    trip_salon_c: float = 16
+    trip_parents_c: float = 18
     trip_sun_c: float = 20
     trip_surplus_w: float = 1000
     # Once started on the surplus, the clim draws ~3 kW to climb from 12 °C:

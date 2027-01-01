@@ -74,6 +74,7 @@ from .logic.climate_plan import (
     Room,
     ZonePlan,
     plan_house,
+    trip_base_c,
     trip_warm,
 )
 from .logic.occupancy import HouseInputs, HouseSettings, Occupancy, Span, cleaning_morning
@@ -305,7 +306,9 @@ class ClimatePlanner:
         energy = replace(energy, trip_warm=self.trip_warm)
         self.plans = plan_house(local, self.occupancy, self._rooms(), energy,
                                 previous=self.plans)
-        self.battery.warmed_hours = warmed_hours(self.plans.values(), self.settings.trip_c)
+        self.battery.warmed_hours = warmed_hours(
+            (plan, trip_base_c(self.roles[zone], self.settings))
+            for zone, plan in self.plans.items())
 
     def _rooms(self) -> dict[str, Room]:
         rooms = {}

@@ -479,7 +479,13 @@
         "name": "Living room at night"
       },
       "trip_c": {
-        "name": "Holidays: frost guard"
+        "name": "Holidays: other rooms (frost guard)"
+      },
+      "trip_salon_c": {
+        "name": "Holidays: living room"
+      },
+      "trip_parents_c": {
+        "name": "Holidays: parents' bedroom"
       },
       "trip_sun_c": {
         "name": "Holidays: setpoint on solar surplus"

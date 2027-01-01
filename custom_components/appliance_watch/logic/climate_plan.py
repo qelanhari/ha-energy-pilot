@@ -13,7 +13,8 @@ Built in quarter-hours from :mod:`logic.occupancy`, then two passes:
 * **guest** — a guest sleeping in the bureau makes it a child's room: 19 °C
   day and night off school, no work heating, no Rouge cut. The children's own
   outings do not count.
-* **trip** — away on holiday every room holds the frost guard. Warmer on the
+* **trip** — away on holiday the salon holds 16 °C, the parents' room 18 °C,
+  the others the frost guard. Warmer on the
   surplus of a full battery (now only: a surplus is not planned), then held
   while the battery stays above ``trip_hold_soc_pct`` and the sun produces:
   the climb from 12 °C draws ~3 kW, more than the surplus that started it.
@@ -232,7 +233,7 @@ def _kids_room(at: datetime, occ: Occupancy, morning: dict[date, datetime] | Non
 def want(role: str, at: datetime, occ: Occupancy, energy: Energy,
          morning: dict[date, datetime] | None = None) -> Want:
     if occ.on_trip(at):
-        wanted = trip_want(at, occ, energy)
+        wanted = trip_want(role, at, occ, energy)
     elif role == SALON:
         wanted = salon_want(at, occ, energy)
     elif role == BUREAU:
@@ -259,14 +260,21 @@ def trip_warm(was_warm: bool, energy: Energy, settings: HouseSettings) -> bool:
             and (energy.grid_import_w or 0) < GRID_GUARD_W)
 
 
-def trip_want(at: datetime, occ: Occupancy, energy: Energy) -> Want:
-    """Frost guard; warmer on the sun, now only."""
+def trip_base_c(role: str, settings: HouseSettings) -> float:
+    """What a room holds away on holiday, without sun."""
+    return {SALON: settings.trip_salon_c,
+            PARENTS: settings.trip_parents_c}.get(role, settings.trip_c)
+
+
+def trip_want(role: str, at: datetime, occ: Occupancy, energy: Energy) -> Want:
+    """The room's holiday setpoint; warmer on the sun, now only."""
     settings = occ.settings
     if energy.cooling:
         return Want(None, "vacances")  # the empty house is not cooled
+    base = trip_base_c(role, settings)
     if at < occ.now + STEP and energy.trip_warm:
-        return Want(settings.trip_sun_c, "vacances · surplus solaire")
-    return Want(settings.trip_c, "vacances")
+        return Want(max(settings.trip_sun_c, base), "vacances · surplus solaire")
+    return Want(base, "vacances")
 
 
 def cleaning_want(wanted: Want, settings: HouseSettings, energy: Energy) -> Want:

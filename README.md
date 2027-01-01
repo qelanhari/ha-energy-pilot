@@ -758,7 +758,8 @@ would fight over the same zones.
 - **Holidays** (≥ 0.24.0): an event « Vacances … » in the holiday
   calendar (Options), not « Vacances chloé » nor the school holidays, or
   « Mode vacances » on, and nobody home (presence or mine on cancels it).
-  Every room holds 12 °C (off when cooling). Warmed to 20 °C once a full
+  The living room holds 16 °C and the parents' bedroom 18 °C (≥ 0.39.0),
+  the other rooms 12 °C; all off when cooling. Warmed to 20 °C once a full
   battery exports ≥ 1 000 W beyond the heater's claim, then held while the
   battery stays ≥ 80 %, the smoothed sun ≥ 500 W and the grid < 300 W: the
   climb from 12 °C draws ~3 kW, the battery covers it. Back warm on the last
@@ -767,8 +768,8 @@ would fight over the same zones.
   last day the water heater (in `auto`) runs on the sun's surplus alone, the
   battery is served before it — but after the pool pump's winter day, which
   keeps its place in the sun (≥ 0.38.1, Rouge days excepted) — and its night is planned on the **empty house**
-  (`logic/vacant.py`, ≥ 0.37.0): its sleeping draw, the clim only where a room is
-  warmed. It holds as usual, charges before a Rouge day only what that day
+  (`logic/vacant.py`, ≥ 0.37.0): its sleeping draw, the clim's learned hours only where a room is
+  warmed above its holiday setpoint, what its meter read on the stay otherwise. It holds as usual, charges before a Rouge day only what that day
   lacks plus a margin (the 50 W exported, one 5 % step; not 100 %), and finishes no balancing on the grid. **Hot water for the return** (≥ 0.35.0): the night before the
   last day fills the tank below 42 °C at 22:30, 48 °C at 01:00 / 03:30, unless that day's sun
   alone fills it by 17:00 (or the return, if earlier); the heater then starts at the first window the sun

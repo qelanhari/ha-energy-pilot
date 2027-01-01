@@ -376,17 +376,35 @@ CLEANER = HouseSettings()
 TRIP = Span(datetime(2026, 12, 5, tzinfo=TZ), datetime(2026, 12, 15, 18, tzinfo=TZ))
 
 
-def test_away_every_room_holds_the_frost_guard() -> None:
+def test_away_every_room_holds_its_holiday_setpoint() -> None:
     plans = plan(at(WEDNESDAY, 10), home=False, trips=(TRIP,))
     assert {zone: target(p, at(WEDNESDAY, 14)) for zone, p in plans.items()} == {
-        "salon": 12, "bureau": 12, "parents": 12, "malo": 12}
+        "salon": 16, "bureau": 12, "parents": 18, "malo": 12}
 
 
 def test_away_warm_on_the_sun_now_only() -> None:
     plans = plan(at(WEDNESDAY, 13), Energy(outdoor_c=8.0, trip_warm=True),
                  home=False, trips=(TRIP,))
     assert (target(plans["salon"], at(WEDNESDAY, 13)),
-            target(plans["salon"], at(WEDNESDAY, 15))) == (20, 12)
+            target(plans["salon"], at(WEDNESDAY, 15))) == (20, 16)
+
+
+def test_away_the_sun_never_lowers_a_room() -> None:
+    plans = plan(at(WEDNESDAY, 13), Energy(outdoor_c=8.0, trip_warm=True),
+                 home=False, trips=(TRIP,), settings=HouseSettings(trip_sun_c=17))
+    assert target(plans["parents"], at(WEDNESDAY, 13)) == 18
+
+
+def test_away_a_rouge_day_cuts_no_holiday_setpoint() -> None:
+    plans = plan(at(WEDNESDAY, 10), Energy(outdoor_c=5.0, rouge_today=True, soc_pct=20),
+                 home=False, trips=(TRIP,))
+    assert target(plans["salon"], at(WEDNESDAY, 14)) == 16
+
+
+def test_away_the_empty_house_is_not_cooled() -> None:
+    plans = plan(at(WEDNESDAY, 10), Energy(outdoor_c=30.0, cooling=True),
+                 home=False, trips=(TRIP,))
+    assert target(plans["parents"], at(WEDNESDAY, 14)) is None
 
 
 def test_trip_warm_starts_on_a_full_battery_exporting() -> None:
@@ -442,8 +460,8 @@ def test_cleaner_a_cold_room_is_preheated_for_9() -> None:
 
 def test_cleaner_while_away() -> None:
     plans = plan(at(TUESDAY, 6), settings=CLEANER, home=False, trips=(TRIP,))
-    assert (target(plans["parents"], at(TUESDAY, 10)),
-            target(plans["parents"], at(TUESDAY, 13))) == (18, 12)
+    assert (target(plans["salon"], at(TUESDAY, 10)),
+            target(plans["salon"], at(TUESDAY, 13))) == (18, 16)
 
 
 def test_cleaner_in_summer_at_most_27() -> None:

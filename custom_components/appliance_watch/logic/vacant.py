@@ -8,10 +8,10 @@ and the clim nothing. Away:
 
 * the house draws at most what it draws asleep (23:00-06:00 of the learned
   profile, 188 W that day);
-* the clim draws its learned hours only where the plan warms a room above the
-  frost guard (the cleaner's morning, preheat included), and what its meter
-  read on such hours of the stay (`feed_idle`) the rest of the time — nothing
-  until the rooms are cold.
+* the clim draws its learned hours only where the plan warms a room above its
+  holiday setpoint (the cleaner's morning, preheat included), and what its
+  meter read on the other hours of the stay (`feed_idle`) the rest of the
+  time — nothing until the rooms are down to it.
 """
 
 from __future__ import annotations
@@ -25,7 +25,7 @@ from .climate_model import smooth
 from .climate_plan import HORIZON, ZonePlan
 from .solar_curve import Sky
 
-# The frost guard cycles over an hour: a shorter mean would swing the target.
+# Holding a setpoint cycles over an hour: a shorter mean would swing the target.
 IDLE_TAU_S: float = 6 * 3600.0
 ASLEEP_HOURS: tuple[int, ...] = (23, 0, 1, 2, 3, 4, 5)
 
@@ -40,15 +40,15 @@ def vacant_sky(sky: Sky | None) -> Sky | None:
     return None if sky is None else replace(sky, house_w=vacant_house_w(sky.house_w))
 
 
-def warmed_hours(plans: Iterable[ZonePlan], frost_c: float) -> frozenset[datetime]:
-    """The hours any room is wanted above the frost guard."""
+def warmed_hours(plans: Iterable[tuple[ZonePlan, float]]) -> frozenset[datetime]:
+    """The hours any room is wanted above what it holds away (its plan, that)."""
     out: set[datetime] = set()
-    for plan in plans:
+    for plan, held_c in plans:
         ends = [step.start for step in plan.steps[1:]]
         ends.append(plan.steps[0].start + HORIZON)
         for step, end in zip(plan.steps, ends):
             target = step.want.target_c
-            if target is None or target <= frost_c:
+            if target is None or target <= held_c:
                 continue
             at = hour_start(step.start)
             while at < end:

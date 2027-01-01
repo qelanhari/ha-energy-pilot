@@ -55,16 +55,20 @@ def test_no_forecast_stays_unknown():
 
 
 def test_only_the_cleaning_is_warmed():
-    assert warmed_hours([CLEANING, _zone((NOW, 12.0))], 12.0) == {_at(9), _at(10), _at(11)}
+    assert warmed_hours([(CLEANING, 12.0), (_zone((NOW, 12.0)), 12.0)]) == {_at(9), _at(10), _at(11)}
 
 
 def test_a_rise_within_the_hour_counts_the_hour():
     zone = _zone((NOW, 12.0), (_at(8) + timedelta(minutes=45), 18.0), (_at(9), 12.0))
-    assert warmed_hours([zone], 12.0) == {_at(8)}
+    assert warmed_hours([(zone, 12.0)]) == {_at(8)}
 
 
 def test_a_room_left_off_is_not_warmed():
-    assert warmed_hours([_zone((NOW, None))], 12.0) == frozenset()
+    assert warmed_hours([(_zone((NOW, None)), 12.0)]) == frozenset()
+
+
+def test_a_room_at_its_own_holiday_setpoint_is_not_warmed():
+    assert warmed_hours([(_zone((NOW, 18.0)), 18.0), (_zone((NOW, 16.0)), 16.0)]) == frozenset()
 
 
 def test_the_clim_follows_the_routine_only_where_warmed():

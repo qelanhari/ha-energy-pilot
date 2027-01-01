@@ -479,7 +479,13 @@
         "name": "Salon la nuit"
       },
       "trip_c": {
-        "name": "Vacances : hors-gel"
+        "name": "Vacances : autres pièces (hors-gel)"
+      },
+      "trip_salon_c": {
+        "name": "Vacances : salon"
+      },
+      "trip_parents_c": {
+        "name": "Vacances : chambre parentale"
       },
       "trip_sun_c": {
         "name": "Vacances : consigne sur surplus solaire"
